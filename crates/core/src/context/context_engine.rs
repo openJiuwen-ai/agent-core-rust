@@ -245,6 +245,10 @@ impl ContextEngine {
         self.contexts.get(session_id)
     }
 
+    pub(crate) fn get_context_mut(&mut self, session_id: &str) -> Option<&mut ModelContext> {
+        self.contexts.get_mut(session_id)
+    }
+
     /// Write a (possibly mutated) context back into the engine.
     ///
     /// `create_context` returns a clone; ReAct loops mutate that clone locally

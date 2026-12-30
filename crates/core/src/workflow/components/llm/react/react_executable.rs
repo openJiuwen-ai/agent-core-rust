@@ -51,12 +51,9 @@
 //!    (and the agent id) — the stream path is upstream's own shape
 //!    (react_executable.py:63-66); `invoke` inherits it instead of sharing the
 //!    node session's object.
-//! 5. **`except Exception` on the stream has no reachable analogue.** Rust's
-//!    `BaseAgent::stream` is infallible (the ReAct loop's errors are logged
-//!    inside the spawned task, exactly as `ReActAgent::stream` swallows them),
-//!    and `create_agent_session` cannot fail, so upstream's error chunk
-//!    (87-90) is unreachable; the `invoke` error dict (49-52) *is* reachable and
-//!    is kept. `str(exc)` is read as `BaseError::message()`.
+//! 5. **流式错误通过输出帧传递。** `BaseAgent::stream` 直接返回流，工作任务把
+//!    ReAct 错误写为错误帧。组件原样转发该帧的载荷。`invoke` 的错误则通过
+//!    `react_invoke_error` 转为输出字典。
 //! 6. **`"content" in chunk.payload`** (80) requires `payload` to be a dict
 //!    upstream (a non-dict raises `TypeError`). Rust reads the key with
 //!    `Value::get`, so a non-object payload falls to the `else` branch instead
@@ -451,11 +448,7 @@ mod tests {
     /// react_executable.py:54-90 — `stream` consumes the agent (divergence 2)
     /// and still hands back a live stream.
     ///
-    /// The loop itself cannot run without a provider, and `BaseAgent::stream`
-    /// logs that inside its worker task rather than surfacing it (divergence
-    /// 5), so the stream is expected to end without frames — what this pins is
-    /// the *slot* half: `stream` is only callable because the returned handle
-    /// no longer borrows the agent.
+    /// 未配置模型时工作任务输出一条错误帧，随后必须关闭流并释放本轮资源。
     #[tokio::test]
     async fn stream_checks_the_agent_out_and_closes_without_a_provider() {
         let executable = ReActAgentCompExecutable::new(config());
@@ -474,9 +467,10 @@ mod tests {
         let frames = tokio::time::timeout(Duration::from_secs(10), stream.collect::<Vec<_>>())
             .await
             .expect("the provider-less loop must end the channel, not hang");
-        assert!(
-            frames.is_empty(),
-            "no provider is configured, so no frame is emitted: {frames:?}"
+        assert_eq!(frames.len(), 1, "unexpected frames: {frames:?}");
+        assert_eq!(
+            frames[0].as_ref().expect("error frame"),
+            &json!({"output": "model_client_config is required", "result_type": "error"})
         );
     }
 }

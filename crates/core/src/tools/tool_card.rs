@@ -46,6 +46,22 @@ impl ToolCard {
         self
     }
 
+    /// Return whether this tool can run concurrently with other parallel-safe tools.
+    pub(crate) fn is_parallel_safe(&self) -> bool {
+        self.properties
+            .get("parallel_safe")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+    }
+
+    /// Optional shared-resource identifier for serializing calls to the same resource.
+    pub(crate) fn resource_key(&self) -> Option<&str> {
+        self.properties
+            .get("resource_key")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+    }
+
     pub fn id(&self) -> &str {
         &self.base.id
     }

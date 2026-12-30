@@ -11,13 +11,16 @@ import threading
 import time
 from pathlib import Path
 
+import asyncio
+
+from .._rust import ContextEngine as RustContextEngine
 from .._rust import (
-    ContextEngine,
     ContextProcessor,
     ContextWindow,
-    ModelContext,
     request_usage_from_metadata,
 )
+from .._rust import ModelContext as RustModelContext
+from ..model.types import AssistantMessage, SystemMessage, ToolMessage, UserMessage
 
 __all__ = [
     "build_file_reinjected_content",
@@ -32,6 +35,8 @@ __all__ = [
     "ContextEngine",
     "ContextProcessor",
     "ContextWindow",
+    "RustContextEngine",
+    "RustModelContext",
     "mark_cancellation_cause",
     "ModelContext",
     "request_usage_from_metadata",
@@ -246,3 +251,150 @@ def build_single_reinjected_state_message(ctx, builder_names: list[str] | None =
     if not sections:
         return None
     return {"role": "user", "content": "\n\n".join(sections)}
+
+
+# ---------------------------------------------------------------- model context
+
+_MESSAGE_CLASSES = {
+    "user": UserMessage,
+    "assistant": AssistantMessage,
+    "tool": ToolMessage,
+    "system": SystemMessage,
+}
+
+
+def _to_messages(raw):
+    """core wire dict 列表 → 消息对象（未知 role 保留 dict）。"""
+    messages = []
+    for item in raw or []:
+        if isinstance(item, dict):
+            cls = _MESSAGE_CLASSES.get(str(item.get("role") or ""))
+            messages.append(cls.from_wire(item) if cls is not None else item)
+        else:
+            messages.append(item)
+    return messages
+
+
+def _messages_arg(messages):
+    """单条消息或列表 → 列表（Rust 侧同样兼容单条）。"""
+    if messages is None:
+        return []
+    if isinstance(messages, (list, tuple)):
+        return list(messages)
+    return [messages]
+
+
+class ModelContext:
+    """core `ModelContext` 的 Python 门面。
+
+    - 异步优先：`await context.add_messages(message)`（单条或列表），写入在
+      Tokio 上执行，不阻塞事件循环；
+    - 同步入口保留为 `*_sync`；
+    - `get_messages()` 返回消息对象（而非 wire dict）。
+    """
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    @property
+    def session_id(self) -> str:
+        return self._inner.session_id
+
+    @property
+    def context_id(self) -> str:
+        return self._inner.context_id
+
+    def __len__(self) -> int:
+        return len(self._inner)
+
+    # ---- messages
+
+    async def add_messages(self, messages):
+        added = await self._inner.add_messages_async(_messages_arg(messages))
+        return _to_messages(added)
+
+    def add_messages_sync(self, messages):
+        return _to_messages(self._inner.add_messages(_messages_arg(messages)))
+
+    async def get_messages(self, size=None, with_history: bool = True):
+        raw = await asyncio.to_thread(self._inner.get_messages_with, size, with_history)
+        return _to_messages(raw)
+
+    def get_messages_sync(self, size=None, with_history: bool = True):
+        return _to_messages(self._inner.get_messages_with(size, with_history))
+
+    async def set_messages(self, messages) -> None:
+        await asyncio.to_thread(self._inner.set_messages, _messages_arg(messages))
+
+    def set_messages_sync(self, messages) -> None:
+        self._inner.set_messages(_messages_arg(messages))
+
+    async def clear_messages(self) -> None:
+        await asyncio.to_thread(self._inner.clear_messages)
+
+    def clear_messages_sync(self) -> None:
+        self._inner.clear_messages()
+
+    # ---- tools / window
+
+    def get_tools(self):
+        return self._inner.get_tools()
+
+    def set_tools(self, tools) -> None:
+        self._inner.set_tools(tools)
+
+    async def get_context_window(
+        self, system_messages=None, tools=None, window_size=None, dialogue_round=None
+    ):
+        return await asyncio.to_thread(
+            self._inner.get_context_window,
+            system_messages,
+            tools,
+            window_size,
+            dialogue_round,
+        )
+
+    def get_context_window_sync(self, *args, **kwargs):
+        return self._inner.get_context_window(*args, **kwargs)
+
+    def __getattr__(self, name):
+        # 其余能力直接透传底层 Rust 对象。
+        # `__init__` 尚未跑（pickle / copy / `__new__` 后访问）时不能去碰 `_inner`，
+        # 否则 `__getattr__("_inner")` 自身递归。
+        if name.startswith("__") or name == "_inner":
+            raise AttributeError(name)
+        try:
+            inner = object.__getattribute__(self, "_inner")
+        except AttributeError:
+            raise AttributeError(name) from None
+        return getattr(inner, name)
+
+    def __repr__(self) -> str:
+        return f"ModelContext(session_id={self.session_id!r}, context_id={self.context_id!r})"
+
+
+def _wrap_context(context):
+    return ModelContext(context) if isinstance(context, RustModelContext) else context
+
+
+class ContextEngine:
+    """core `ContextEngine` 的 Python 门面：返回 `ModelContext` 包装对象。"""
+
+    def __init__(self, config=None) -> None:
+        self._inner = RustContextEngine(config)
+
+    def create_context(self, *args, **kwargs) -> ModelContext:
+        return _wrap_context(self._inner.create_context(*args, **kwargs))
+
+    def get_context(self, *args, **kwargs):
+        return _wrap_context(self._inner.get_context(*args, **kwargs))
+
+    def __getattr__(self, name):
+        # 与 `ModelContext.__getattr__` 同理：`_inner` 未就绪时不能递归。
+        if name.startswith("__") or name == "_inner":
+            raise AttributeError(name)
+        try:
+            inner = object.__getattribute__(self, "_inner")
+        except AttributeError:
+            raise AttributeError(name) from None
+        return getattr(inner, name)

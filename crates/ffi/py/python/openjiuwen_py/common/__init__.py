@@ -5,20 +5,31 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import copy
 import hashlib
 import json
+import logging as _stdlib_logging
+import os
+import sys
 import time
+import traceback
 import urllib.request
 from dataclasses import dataclass, field
 from dataclasses import fields as dataclass_fields
 from typing import Any, Protocol, runtime_checkable
 
 from .._rust import (
-    LogManager,
-    Logger,
+    LogManager as RustLogManager,
+)
+from .._rust import (
+    Logger as RustLogger,
+)
+from .._rust import (
     TaskManager,
+    _model_client_routes,
     create_task,
     error_to_map,
+    register_model_client as _rust_register_model_client,
     status_code_info,
     get_current_task_id,
     get_member_id,
@@ -31,6 +42,16 @@ from .._rust import (
     set_member_id,
     set_session_id,
     set_task_group,
+)
+from .log_config import (
+    _build_handlers_for_logger,
+    _effective_stdlib_level,
+    _register_reconfigure_hook,
+    configure_log,
+    configure_log_config,
+    get_log_config_snapshot,
+    level_to_rust_name,
+    normalize_level,
 )
 
 __all__ = [
@@ -45,6 +66,12 @@ __all__ = [
     "LogManager",
     "Logger",
     "LoggerProtocol",
+    "RustLogManager",
+    "RustLogger",
+    "configure_log",
+    "configure_log_config",
+    "get_log_config_snapshot",
+    "llm_logger",
     "TaskManager",
     "create_background_task",
     "create_log_event",
@@ -326,11 +353,69 @@ class ClientRegistry:
     def register(self, name: str, client) -> None:
         self._clients[str(name)] = client
 
+    def unregister(self, name: str) -> bool:
+        """移除本地注册的 client。模型路由由 unregister_model_client 管理。"""
+        return self._clients.pop(str(name), None) is not None
+
+    def register_class(self, client_class: type) -> None:
+        """注册一个 client **类**（对齐 openjiuwen `ClientRegistry.register_class`）。
+
+        名字取 `f"{__client_type__}_{__client_name__}"`；`__client_name__` 是列表时
+        逐个注册。重复注册按幂等覆盖处理（不抛错，方便重复 import）。
+        """
+        names = getattr(client_class, "__client_name__", None)
+        client_type = getattr(client_class, "__client_type__", None)
+        if not names:
+            raise ValueError(
+                f"client class {client_class!r} must define __client_name__"
+            )
+        if not client_type:
+            raise ValueError(
+                f"client class {client_class!r} __client_type__ cannot be empty"
+            )
+        for name in [names] if isinstance(names, str) else list(names):
+            self.register(f"{client_type}_{name}", client_class)
+
+    def register_client(self, name: str, client_type: str = "llm"):
+        """装饰器工厂（对齐基线 `@registry.register_client("mock", "llm")`）。
+
+        同时支持普通客户端注册与 `client_type="llm"` 时的模型路由同步，公共 HTTP 客户端与
+        模型路由保持隔离。
+        """
+        reg_name = str(name).strip()
+        reg_type = str(client_type or "llm").strip()
+        if not reg_name:
+            raise ValueError("client name must not be blank")
+        if not reg_type:
+            raise ValueError("client_type must not be blank")
+
+        def decorate(cls):
+            cls.__client_name__ = reg_name
+            cls.__client_type__ = reg_type
+            full_key = f"{reg_type}_{reg_name}"
+            if reg_type == "llm" and self is _CLIENT_REGISTRY:
+                _rust_register_model_client(full_key, cls, [reg_name])
+            else:
+                self.register(full_key, cls)
+            return cls
+
+        return decorate
+
     def get_client(self, name: str = "http"):
-        return self._clients.get(str(name)) or HttpClient()
+        key = str(name)
+        if key in self._clients:
+            return self._clients[key]
+        if self is _CLIENT_REGISTRY:
+            routes = _model_client_routes()
+            if key in routes:
+                return routes[key]
+        return HttpClient()
 
     def list_clients(self) -> list[str]:
-        return sorted(self._clients)
+        names = set(self._clients)
+        if self is _CLIENT_REGISTRY:
+            names.update(_model_client_routes())
+        return sorted(names)
 
 
 _CLIENT_REGISTRY = ClientRegistry()
@@ -639,3 +724,237 @@ class LoggerProtocol(Protocol):
 
     def reconfigure(self, config: dict[str, Any]) -> None:
         """Apply a new logger configuration."""
+
+
+# ---------------------------------------------------------------- logging
+
+
+def _format_exc(exc_info) -> str:
+    """把 `exc_info`（True / 异常实例 / 三元组）格式化成 traceback 文本。"""
+    if exc_info is True:
+        exc_info = sys.exc_info()
+    if isinstance(exc_info, BaseException):
+        return "".join(
+            traceback.format_exception(type(exc_info), exc_info, exc_info.__traceback__)
+        )
+    if isinstance(exc_info, tuple) and len(exc_info) == 3:
+        return "".join(traceback.format_exception(*exc_info))
+    return ""
+
+
+class Logger:
+    """基于 Python stdlib `logging.Logger` 的隔离日志实现。
+
+    - 独立命名空间、`propagate=False`，绝不污染宿主 `root` 或普通 `openjiuwen` logger；
+    - 完整实现 `add_handler` / `remove_handler` / `add_filter` / `remove_filter` /
+      `set_level` / `get_config` / `reconfigure`；
+    - 支持 `%` 格式化 `*args`、`exc_info` 以及 `exception()`。
+    """
+
+    def __init__(
+        self,
+        inner,
+        *,
+        log_type: str | None = None,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        self._inner = inner
+        self._log_type = log_type or getattr(inner, "target", "common")
+        self._config: dict[str, Any] = copy.deepcopy(config) if config is not None else get_log_config_snapshot()
+        self._py_logger = _stdlib_logging.Logger(f"openjiuwen_py.managed.{self._log_type}")
+        self._py_logger.propagate = False
+        self._retired = False
+        self._apply_config(self._config)
+
+    def _close_handlers(self) -> None:
+        for handler in list(self._py_logger.handlers):
+            self._py_logger.removeHandler(handler)
+            try:
+                handler.flush()
+            except Exception:
+                pass
+            try:
+                handler.close()
+            except Exception:
+                pass
+
+    def _apply_config(self, config: dict[str, Any]) -> None:
+        self._close_handlers()
+        self._retired = False
+        self._config = copy.deepcopy(config)
+        effective_level, handlers = _build_handlers_for_logger(self._log_type, self._config)
+        self._level = effective_level
+        self._py_logger.setLevel(_effective_stdlib_level(effective_level))
+        for handler in handlers or [_stdlib_logging.NullHandler()]:
+            self._py_logger.addHandler(handler)
+
+    @property
+    def target(self) -> str:
+        return self._log_type
+
+    def _render(self, msg, args, kwargs) -> str:
+        text = str(msg)
+        if args:
+            try:
+                text = text % args
+            except Exception:
+                text = f"{text} {args!r}"
+        exc_info = kwargs.get("exc_info")
+        if exc_info:
+            text = f"{text}\n{_format_exc(exc_info)}".rstrip()
+        return text
+
+    def _emit(self, level: int, msg, args, kwargs) -> None:
+        lvl = normalize_level(level, _stdlib_logging.INFO)
+        if self._retired:
+            LogManager.get_logger(self._log_type)._emit(lvl, msg, args, kwargs)
+            return
+        # Python 记录只经配置的 handler 输出，Rust 后端仅同步日志级别。
+        self._py_logger.log(lvl, "%s", self._render(msg, args, kwargs))
+
+    def debug(self, msg, *args, **kwargs) -> None:
+        self._emit(_stdlib_logging.DEBUG, msg, args, kwargs)
+
+    def info(self, msg, *args, **kwargs) -> None:
+        self._emit(_stdlib_logging.INFO, msg, args, kwargs)
+
+    def warning(self, msg, *args, **kwargs) -> None:
+        self._emit(_stdlib_logging.WARNING, msg, args, kwargs)
+
+    def error(self, msg, *args, **kwargs) -> None:
+        self._emit(_stdlib_logging.ERROR, msg, args, kwargs)
+
+    def critical(self, msg, *args, **kwargs) -> None:
+        self._emit(_stdlib_logging.CRITICAL, msg, args, kwargs)
+
+    def log(self, level, msg, *args, **kwargs) -> None:
+        self._emit(level, msg, args, kwargs)
+
+    def exception(self, msg="", *args, exc_info=True, **kwargs) -> None:
+        kwargs.setdefault("exc_info", exc_info)
+        self._emit(_stdlib_logging.ERROR, msg, args, kwargs)
+
+    def set_level(self, level) -> None:
+        lvl = normalize_level(level, _stdlib_logging.INFO)
+        self._level = lvl
+        effective = _effective_stdlib_level(lvl)
+        self._py_logger.setLevel(effective)
+        for handler in self._py_logger.handlers:
+            handler.setLevel(effective)
+        if LogManager._rust_initialized:
+            try:
+                self._inner.set_level(level_to_rust_name(lvl))
+            except Exception:
+                pass
+
+    def get_config(self) -> dict[str, Any]:
+        return copy.deepcopy(self._config)
+
+    def logger(self) -> Logger:
+        return self
+
+    def add_handler(self, handler: _stdlib_logging.Handler) -> None:
+        self._py_logger.addHandler(handler)
+
+    def remove_handler(self, handler: _stdlib_logging.Handler) -> None:
+        self._py_logger.removeHandler(handler)
+
+    def add_filter(self, filter) -> None:
+        self._py_logger.addFilter(filter)
+
+    def remove_filter(self, filter) -> None:
+        self._py_logger.removeFilter(filter)
+
+    def reconfigure(self, config: dict[str, Any]) -> None:
+        self._apply_config(config)
+
+    def __repr__(self) -> str:
+        return f"Logger(target={self.target!r})"
+
+
+class LogManager:
+    """按配置快照管理 Python Logger 缓存，并在显式初始化时单向同步 Rust 日志级别。"""
+
+    _cache: dict[str, Logger] = {}
+    _rust_initialized: bool = bool(os.environ.get("RUST_LOG"))
+
+    @classmethod
+    def initialize(cls) -> None:
+        RustLogManager.initialize()
+        cls._rust_initialized = True
+        cls._sync_rust_level(get_log_config_snapshot())
+
+    @classmethod
+    def _sync_rust_level(cls, config: dict[str, Any]) -> None:
+        if not cls._rust_initialized:
+            return
+        levels = [normalize_level(config.get("level"), _stdlib_logging.INFO)]
+        for item in (config.get("loggers") or {}).values():
+            if isinstance(item, dict) and "level" in item:
+                levels.append(normalize_level(item["level"], _stdlib_logging.INFO))
+        if config.get("backend") == "loguru":
+            defaults = config.get("defaults") or {}
+            if "level" in defaults:
+                levels.append(normalize_level(defaults["level"], _stdlib_logging.INFO))
+            for sink in (config.get("sinks") or {}).values():
+                if isinstance(sink, dict) and "level" in sink:
+                    levels.append(normalize_level(sink["level"], _stdlib_logging.INFO))
+        min_level = min(levels) if levels else _stdlib_logging.INFO
+        try:
+            RustLogManager.set_max_level(level_to_rust_name(min_level))
+        except Exception:
+            pass
+
+    @classmethod
+    def get_logger(cls, log_type: str) -> Logger:
+        logger = cls._cache.get(log_type)
+        if logger is None:
+            logger = Logger(
+                RustLogManager.get_logger(log_type),
+                log_type=log_type,
+                config=get_log_config_snapshot(),
+            )
+            cls._cache[log_type] = logger
+        return logger
+
+    @classmethod
+    def set_max_level(cls, level) -> None:
+        lvl = normalize_level(level, _stdlib_logging.INFO)
+        if cls._rust_initialized:
+            RustLogManager.set_max_level(level_to_rust_name(lvl))
+
+    @classmethod
+    def reset(cls) -> None:
+        for logger in list(cls._cache.values()):
+            logger._retired = True
+            logger._close_handlers()
+        cls._cache.clear()
+        RustLogManager.reset()
+
+    @classmethod
+    def _on_config_updated(cls, config: dict[str, Any]) -> None:
+        cls.reset()
+        cls._sync_rust_level(config)
+
+
+_register_reconfigure_hook(LogManager._on_config_updated)
+
+
+class _LazyLogger:
+    """惰性 logger：首次使用时才解析（对齐 openjiuwen 的模块级 `llm_logger`）。"""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def _resolve(self) -> Logger:
+        return LogManager.get_logger(self._name)
+
+    def __getattr__(self, item):
+        return getattr(self._resolve(), item)
+
+    def __repr__(self) -> str:
+        return f"LazyLogger(name={self._name!r})"
+
+
+#: 模块级 LLM logger（`openjiuwen.core.common.logging.llm_logger`）。
+llm_logger = _LazyLogger("llm")

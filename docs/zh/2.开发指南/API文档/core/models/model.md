@@ -11,7 +11,7 @@
 | 消息 | `BaseMessage`、`UserMessage`、`AssistantMessage`、`ToolMessage`、`AssistantMessageChunk` |
 | Tool 调用 | `ToolCall` |
 | 模型 | `Model`、`ModelConfig`、`BaseModelInfo` |
-| 请求配置 | `ModelClientConfig`、`ModelRequestConfig`、`ProviderType` |
+| 请求配置 | `ModelClientConfig`、`ModelTransportOptions`、`ModelRequestConfig`、`ProviderType` |
 | Provider SPI | `BaseModelClient`、`ModelClientFactory`、`get_factory`、`register_factory` |
 | 解析器 | `BaseOutputParser`、`JsonOutputParser` |
 | Prompt | `PromptTemplate` |
@@ -26,6 +26,42 @@ Provider 实现按 feature 拆分：`OpenAIModelClient` 需要 `models-openai`�
 `OpenAIModelClient::invoke_with_parser` 和 `stream_with_parser` 接收模型名、消息、可选工具、可选请求配置和 `BaseOutputParser`。单次调用借用解析器，流式调用持有 `Arc<dyn BaseOutputParser>`。解析值写入 `parser_content`，原始 `content` 保持不变。流式解析未完成时继续累加非空白片段，成功解析一个值后重新开始。已解析出模型名时，即使内容为空字符串也保留携带模型信息的片段。
 
 `models-custom` 提供 `FrameworkModelClient` 及 `ModelInvoke`、`ModelStream` 等回调接口。只需跟踪请求时，使用 `model_call_id_context::bind_with_sink` 在调用作用域绑定标识和监听器。双工会话还可实现 [session::Model](../duplexagent/duplexagent.md) 直接送入模型帧。
+
+## ModelClientConfig 与 ModelTransportOptions
+
+已有的 `ModelClientConfig` 结构体字面量和 JSON 可继续使用。默认使用独立 HTTP 连接池，无额外流式时限。通过 `ModelTransportOptions::default()` 创建策略，设置所需字段后调用 `with_transport_options` 写入完整策略。
+
+```rust
+use openjiuwen_core::models::{ModelClientConfig, ModelTransportOptions};
+
+let mut options = ModelTransportOptions::default();
+options.use_shared_llm_http_client = true;
+options.stream_first_chunk_timeout = Some(300.0);
+options.stream_idle_timeout = Some(180.0);
+let mut client = ModelClientConfig::new("OpenAI", "key", "https://example.invalid/v1")
+    .with_transport_options(options);
+
+let mut updated = client.take_transport_options().unwrap_or_default();
+updated.stream_idle_timeout = None;
+client = client.with_transport_options(updated);
+assert!(client.clone().take_transport_options().unwrap().use_shared_llm_http_client);
+```
+
+- `take_transport_options()` 成功时移除整个策略对象，包括其中的未知字段。缺省或解析失败时返回 `None` 并保留原配置。只读检查可在副本上取出。
+- 共享连接池的作用域为当前进程。指定 `ssl_cert` 后始终使用独立客户端，更换证书后应重新创建客户端。
+- OpenAI、InferenceAffinity 和 Custom 的流式调用使用秒为单位的有限正数限制等待首个有效输出和两次有效输出之间的时间。设为 `None` 可关闭对应时限。正文、推理文本、工具名称或参数片段算作有效输出。角色、心跳和用量帧不重置时限。计时排除调用方处理分片的时间。HTTP 首片时限包含建连、重试和等待响应头，请求总超时仍有效。自定义模型收到取消请求后的实际停止行为取决于处理器实现。
+
+### 客户端配置的保留键
+
+`ModelClientConfig.extra_fields` 展平到客户端 JSON 顶层。下列键名中的点是键名的一部分。**升级前请检查已有配置**，同名业务扩展应迁移到自有命名空间。即使没有调用 `with_transport_options`，从 JSON 加载的有效设置也会生效。
+
+| 保留键 | Rust 默认行为 | 启用条件与效果 |
+| --- | --- | --- |
+| `openjiuwen.transport` | 独立连接池，无额外流式时限 | 使用 `with_transport_options` 写入或直接配置可解析的策略对象。按字段启用共享连接池、首片时限和空闲时限 |
+| `openjiuwen.http.preserve_timeout_fraction` | OpenAI 兼容客户端按毫秒取整且至少为 1 秒，其他客户端沿用各自规则 | 布尔值 `true` 保留可用的小数秒超时 |
+| `openjiuwen.inference_affinity.omit_null_sampling` | InferenceAffinity 保留显式传入的空采样参数 | 布尔值 `true` 省略值为 `null` 的 `temperature` 和 `top_p`，保留数值 `0` |
+
+原生 Rust 将单独出现在 JSON 顶层的 `stream_first_chunk_timeout` 等字段视为提供方扩展。[Python 绑定](../../py/model/configs.md)会将这些字段转换为传输策略，并按需独立设置两个布尔标记。字符串 `"true"` 不会开启这两个标记。
 
 ## struct Model
 

@@ -158,7 +158,7 @@ impl FunctionModelClient {
         tools: Option<&[ToolInfo]>,
         override_config: Option<&ModelRequestConfig>,
         stream: bool,
-    ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
+    ) -> impl Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send + 'static {
         let request = CustomModelRequest {
             call_id: Uuid::new_v4().to_string(),
             model: model.to_string(),
@@ -176,7 +176,7 @@ impl FunctionModelClient {
         let call_id = request.call_id.clone();
         let handler = self.handler.clone();
 
-        Box::pin(async_stream::stream! {
+        async_stream::stream! {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let terminal = Arc::new(AtomicBool::new(false));
             let sink_terminal = terminal.clone();
@@ -236,7 +236,7 @@ impl FunctionModelClient {
                 }
             }
             drop(guard);
-        })
+        }
     }
 }
 
@@ -281,7 +281,8 @@ impl BaseModelClient for FunctionModelClient {
         tools: Option<&[ToolInfo]>,
         override_config: Option<&ModelRequestConfig>,
     ) -> Result<AssistantMessage, BaseError> {
-        let mut stream = self.event_stream(model, messages, tools, override_config, false);
+        let mut stream =
+            Box::pin(self.event_stream(model, messages, tools, override_config, false));
         let mut merged = AssistantMessageChunk::empty();
         while let Some(item) = stream.next().await {
             merged.add(&item?);
@@ -309,7 +310,10 @@ impl BaseModelClient for FunctionModelClient {
         tools: Option<&[ToolInfo]>,
         override_config: Option<&ModelRequestConfig>,
     ) -> Pin<Box<dyn Stream<Item = Result<AssistantMessageChunk, BaseError>> + Send>> {
-        self.event_stream(model, messages, tools, override_config, true)
+        super::client::with_stream_timeouts(
+            self.event_stream(model, messages, tools, override_config, true),
+            &self.client_config,
+        )
     }
 }
 
@@ -345,6 +349,7 @@ impl ModelClientFactory for FunctionModelClientFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ModelTransportOptions;
 
     struct FixedHandler;
 
@@ -397,17 +402,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn timeout_cancels_the_custom_handler_before_reporting_the_error() {
+        #[derive(Default)]
+        struct PendingHandler(Mutex<Option<CustomModelEventSink>>);
+
+        impl CustomModelHandler for PendingHandler {
+            fn submit(
+                &self,
+                _: CustomModelRequest,
+                sink: CustomModelEventSink,
+            ) -> Result<(), BaseError> {
+                *self.0.lock().unwrap() = Some(sink);
+                Ok(())
+            }
+
+            fn cancel(&self, _: &str) -> Result<CancelOutcome, BaseError> {
+                self.0.lock().unwrap().take();
+                Ok(CancelOutcome::Accepted)
+            }
+        }
+
+        let handler = Arc::new(PendingHandler::default());
+        let config = ModelClientConfig::new(CUSTOM_MODEL_PROVIDER, "", "").with_transport_options(
+            ModelTransportOptions {
+                stream_first_chunk_timeout: Some(0.01),
+                ..Default::default()
+            },
+        );
+        let client =
+            FunctionModelClient::new(ModelRequestConfig::new("pending"), config, handler.clone());
+        let mut stream = client.stream("pending", &[], None);
+        let error = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.status(), StatusCode::ModelCallFailed);
+        assert!(handler.0.lock().unwrap().is_none());
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
     async fn registered_handler_uses_existing_model_factory_path() {
         let client_id = format!("fixed-{}", Uuid::new_v4());
         register_custom_model(&client_id, Arc::new(FixedHandler)).unwrap();
         let mut client_config = ModelClientConfig::new(CUSTOM_MODEL_PROVIDER, "", "");
         client_config.client_id = client_id.clone();
 
-        let model = crate::models::Model::new(
-            client_config,
-            Some(ModelRequestConfig::new("fixed")),
-        )
-        .unwrap();
+        let model =
+            crate::models::Model::new(client_config, Some(ModelRequestConfig::new("fixed")))
+                .unwrap();
         let answer = model.invoke("fixed", &[], None).await.unwrap();
 
         assert_eq!(answer.content, serde_json::json!("fixed reply"));

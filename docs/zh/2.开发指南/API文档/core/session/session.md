@@ -24,6 +24,14 @@
 
 `Session` 的 id 是上下文、Store 和流注册的关联键。调用方应在跨多个异步任务共享 Session 时使用 `SessionRef` 或 API trait，避免把 `&mut Session` 跨 `.await` 持有。输出通过 `OutputSchema`/`TraceSchema` 写入流，消费者必须处理关闭、错误和取消。
 
+未配置后端时，`Session::new`、`CheckpointerFactory::get_checkpointer(None)` 和内存提供者各自缓存独立实例。需要跨入口共享检查点时，请显式向会话传入同一个 `SharedCheckpointer`。
+
+`Session::take_stream_rx(&mut self)` 只能成功取出一次接收端。按轮托管流式执行的宿主应保留接收端，并在每轮开始时调用 `Session::begin_turn(inputs)`。调用方必须独占会话直至本轮结束，禁止并发启动或在回调中重入。如果宿主已在首轮调用 `pre_run`，则只补充本轮输入并保留宿主暂存的状态。配置检查点时，下一轮会清除前一托管轮次的本地状态，从已提交的检查点恢复并写入当前输入。成功后调用 `post_run().await`，失败只调用 `close_stream().await`。宿主应持续消费输出和结束帧。只运行一次时，仍可使用幂等的 `pre_run` 和 `post_run`。
+
+宿主应按顺序完成 `pre_run`、执行和 `post_run`，避免在同一会话上并发调用同一方法。准备与提交分别记录完成状态，成功后串行重复调用会跳过已完成的步骤，失败后可重试。手动调用 `close_stream` 或完成 `post_run` 后再次调用 `pre_run`，仍保留本地状态。显式调用 `begin_turn` 后按轮管理。托管轮次结束或关闭后，宿主可调用 `pre_run` 接管，配置检查点时会恢复上次已提交的状态。
+
+创建后、开始写流前可调用 `Session::with_stream_options(close_stream_on_post_run, source_metadata)`。第一个参数默认 `true`，设为 `false` 后请由宿主负责结束流。来源字段覆盖输出载荷中的同名字段，非对象载荷存入 `value`。
+
 ```rust
 use openjiuwen_core::session::{create_agent_session, OutputSchema, StreamMode};
 

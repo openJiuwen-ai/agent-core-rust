@@ -13,11 +13,13 @@
 //! call a model) and the guard is held across the `.await`.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
-use pyo3::exceptions::PyValueError;
+use openjiuwen_core::agents::ReActAgent;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use serde_json::{json, Value};
+use tokio::sync::{MappedMutexGuard, MutexGuard};
 
 use openjiuwen_core::context::{
     create_processor, offload_messages as core_offload_messages, ContextEngine,
@@ -59,14 +61,47 @@ fn context_key(session_id: &str, context_id: &str) -> String {
 }
 
 /// Parse a `Vec<BaseMessage>` argument (JSON document or Python object).
-fn messages_arg(py: Python<'_>, what: &str, obj: &Bound<'_, PyAny>) -> PyResult<Vec<BaseMessage>> {
-    arg!(py, what, obj)
+///
+/// 单条消息（带 `role` 的对象 / dict）自动包成列表，对齐 openjiuwen
+/// `ModelContext.add_messages(message)` 的单条写法。
+pub(crate) fn messages_arg(
+    py: Python<'_>,
+    what: &str,
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<Vec<BaseMessage>> {
+    let value = crate::util::arg_value(py, what, obj)?;
+    let mut value = if value.is_object() && value.get("role").is_some() {
+        Value::Array(vec![value])
+    } else {
+        value
+    };
+    if let Some(items) = value.as_array_mut() {
+        for item in items {
+            crate::model_bridge::pack_tool_ids(item);
+        }
+    }
+    serde_json::from_value(value).map_err(|e| PyValueError::new_err(format!("{what}: {e}")))
+}
+
+fn messages_wire(messages: &[BaseMessage]) -> PyResult<Value> {
+    let mut wire = serde_json::to_value(messages)
+        .map_err(|e| PyValueError::new_err(format!("serialize messages: {e}")))?;
+    if let Some(items) = wire.as_array_mut() {
+        for item in items {
+            crate::model_bridge::restore_tool_ids(item);
+        }
+    }
+    Ok(wire)
 }
 
 /// Parse a `Vec<ToolInfo>` argument; `None`/`null` yields an empty list.
 fn tools_arg(py: Python<'_>, obj: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<ToolInfo>> {
     match obj.filter(|obj| !obj.is_none()) {
-        Some(obj) => arg!(py, "tools", obj),
+        Some(obj) => {
+            let mut value = crate::util::arg_value(py, "tools", obj)?;
+            crate::util::normalize_tool_info(&mut value);
+            serde_json::from_value(value).map_err(|e| PyValueError::new_err(format!("tools: {e}")))
+        }
         None => Ok(Vec::new()),
     }
 }
@@ -84,11 +119,10 @@ fn with_context<T: Send>(
     py: Python<'_>,
     handle: &ContextHandle,
     f: impl FnOnce(&mut ModelContext) -> T + Send,
-) -> T {
-    let inner = handle.inner.clone();
+) -> PyResult<T> {
     block(py, async move {
-        let mut guard = inner.lock().await;
-        f(&mut guard)
+        let mut guard = handle.lock().await?;
+        Ok(f(&mut guard))
     })
 }
 
@@ -130,7 +164,7 @@ impl PyContextWindow {
 
     /// `get_messages()` — system messages followed by context messages.
     fn get_messages(&self, py: Python<'_>) -> PyResult<PyObject> {
-        to_py!(py, &self.inner.get_messages())
+        value_to_py(py, &messages_wire(&self.inner.get_messages())?)
     }
 
     /// `get_tools()` — the core accessor is named `get_tool_list`.
@@ -140,12 +174,12 @@ impl PyContextWindow {
 
     #[getter]
     fn system_messages(&self, py: Python<'_>) -> PyResult<PyObject> {
-        to_py!(py, &self.inner.system_messages)
+        value_to_py(py, &messages_wire(&self.inner.system_messages)?)
     }
 
     #[getter]
     fn context_messages(&self, py: Python<'_>) -> PyResult<PyObject> {
-        to_py!(py, &self.inner.context_messages)
+        value_to_py(py, &messages_wire(&self.inner.context_messages)?)
     }
 
     #[getter(tools)]
@@ -159,7 +193,16 @@ impl PyContextWindow {
     }
 
     fn to_dict(&self, py: Python<'_>) -> PyResult<PyObject> {
-        to_py!(py, &self.inner)
+        let mut wire = serde_json::to_value(&self.inner)
+            .map_err(|e| PyValueError::new_err(format!("serialize window: {e}")))?;
+        for key in ["system_messages", "context_messages"] {
+            if let Some(items) = wire[key].as_array_mut() {
+                for item in items {
+                    crate::model_bridge::restore_tool_ids(item);
+                }
+            }
+        }
+        value_to_py(py, &wire)
     }
 
     fn __repr__(&self) -> String {
@@ -178,9 +221,75 @@ impl PyContextWindow {
 /// (`session_id` / `context_id`) that the core folds into its pool key.
 #[derive(Clone)]
 pub(crate) struct ContextHandle {
-    pub(crate) inner: Arc<tokio::sync::Mutex<ModelContext>>,
+    source: ContextSource,
     pub(crate) session_id: String,
     pub(crate) context_id: String,
+}
+
+#[derive(Clone)]
+enum ContextSource {
+    Shared(Arc<tokio::sync::Mutex<ModelContext>>),
+    Agent {
+        owner: Arc<tokio::sync::Mutex<ReActAgent>>,
+        lifetime: Weak<()>,
+    },
+}
+
+impl ContextHandle {
+    // 会话句柄每次都从所属 Agent 定位当前上下文，避免克隆后修改无法保存。
+    // Agent 调用期间只允许使用回调提供的共享句柄，等待 Agent 锁会导致自锁。
+    async fn lock(&self) -> PyResult<MappedMutexGuard<'_, ModelContext>> {
+        match &self.source {
+            ContextSource::Shared(context) => Ok(MutexGuard::map(context.lock().await, |ctx| ctx)),
+            ContextSource::Agent { owner, lifetime } => {
+                let agent = owner
+                    .try_lock()
+                    .map_err(|_| PyRuntimeError::new_err("ReActAgent is running"))?;
+                // 必须先取得 Agent 锁再核对标记，防止验证和读取之间发生同名会话替换。
+                MutexGuard::try_map(agent, |agent| {
+                    lifetime.upgrade()?;
+                    agent.session_context_mut(&self.session_id)
+                })
+                .map_err(|_| PyRuntimeError::new_err("session context has been cleared"))
+            }
+        }
+    }
+}
+
+pub(crate) fn agent_model_context(
+    owner: Arc<tokio::sync::Mutex<ReActAgent>>,
+    session_id: String,
+    lifetime: Weak<()>,
+) -> PyModelContext {
+    PyModelContext {
+        handle: ContextHandle {
+            source: ContextSource::Agent { owner, lifetime },
+            session_id,
+            context_id: "default_context_id".to_owned(),
+        },
+    }
+}
+
+/// 把 core 共享的 `Arc<tokio::sync::Mutex<ModelContext>>` 包装为 Python `openjiuwen_py.context.ModelContext`。
+pub(crate) fn wrap_shared_model_context(
+    py: Python<'_>,
+    shared: Arc<tokio::sync::Mutex<ModelContext>>,
+    session_id: String,
+    context_id: String,
+) -> PyResult<PyObject> {
+    let rust_ctx = Py::new(
+        py,
+        PyModelContext {
+            handle: ContextHandle {
+                source: ContextSource::Shared(shared),
+                session_id,
+                context_id,
+            },
+        },
+    )?;
+    let context_mod = py.import_bound("openjiuwen_py.context")?;
+    let wrapper = context_mod.getattr("ModelContext")?.call1((rust_ctx,))?;
+    Ok(wrapper.unbind())
 }
 
 /// The return type of `ContextEngine.create_context` / `get_context`.
@@ -205,14 +314,14 @@ impl PyModelContext {
     }
 
     /// Number of messages currently held (`len(context)`).
-    fn __len__(&self, py: Python<'_>) -> usize {
+    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
         with_context(py, &self.handle, |context| context.get_messages().len())
     }
 
     /// `get_messages()` — all context messages in order.
     fn get_messages(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let messages = with_context(py, &self.handle, |context| context.get_messages().to_vec());
-        to_py!(py, &messages)
+        let messages = with_context(py, &self.handle, |context| context.get_messages().to_vec())?;
+        value_to_py(py, &messages_wire(&messages)?)
     }
 
     /// `get_messages(size=None, with_history=True)` — optional tail slice.
@@ -225,42 +334,56 @@ impl PyModelContext {
     ) -> PyResult<PyObject> {
         let messages = with_context(py, &self.handle, |context| {
             context.get_messages_with(size, with_history)
-        });
-        to_py!(py, &messages)
+        })?;
+        value_to_py(py, &messages_wire(&messages)?)
     }
 
     /// `set_messages(messages)` — replace the whole message list.
     fn set_messages(&self, py: Python<'_>, messages: &Bound<'_, PyAny>) -> PyResult<()> {
         let messages = messages_arg(py, "messages", messages)?;
-        with_context(py, &self.handle, |context| context.set_messages(messages));
+        with_context(py, &self.handle, |context| context.set_messages(messages))?;
         Ok(())
     }
 
     /// `add_messages(messages)` — append (through the processor pipeline) and
-    /// return the batch that was actually stored.
+    /// return the batch that was actually stored（同步入口）。
     fn add_messages(&self, py: Python<'_>, messages: &Bound<'_, PyAny>) -> PyResult<PyObject> {
         let messages = messages_arg(py, "messages", messages)?;
-        let inner = self.handle.inner.clone();
+        let handle = self.handle.clone();
         let added = block(py, async move {
-            let mut context = inner.lock().await;
-            context.add_messages(messages).await
-        });
-        to_py!(py, &added)
+            let mut context = handle.lock().await?;
+            Ok::<_, PyErr>(context.add_messages(messages).await)
+        })?;
+        value_to_py(py, &messages_wire(&added)?)
+    }
+
+    /// 异步写入单条或多条消息，在调用方事件循环返回结果。
+    fn add_messages_async(
+        &self,
+        py: Python<'_>,
+        messages: &Bound<'_, PyAny>,
+    ) -> PyResult<PyObject> {
+        let messages = messages_arg(py, "messages", messages)?;
+        let handle = self.handle.clone();
+        crate::bridge::into_coroutine(py, async move {
+            let added = handle.lock().await?.add_messages(messages).await;
+            Python::with_gil(|py| value_to_py(py, &messages_wire(&added)?))
+        })
     }
 
     /// `clear_messages()` — drop the current message list.
-    fn clear_messages(&self, py: Python<'_>) {
-        with_context(py, &self.handle, |context| context.clear_messages());
+    fn clear_messages(&self, py: Python<'_>) -> PyResult<()> {
+        with_context(py, &self.handle, |context| context.clear_messages())
     }
 
     fn get_tools(&self, py: Python<'_>) -> PyResult<PyObject> {
-        let tools = with_context(py, &self.handle, |context| context.get_tools().to_vec());
+        let tools = with_context(py, &self.handle, |context| context.get_tools().to_vec())?;
         to_py!(py, &tools)
     }
 
     fn set_tools(&self, py: Python<'_>, tools: &Bound<'_, PyAny>) -> PyResult<()> {
         let tools = tools_arg(py, Some(tools))?;
-        with_context(py, &self.handle, |context| context.set_tools(tools));
+        with_context(py, &self.handle, |context| context.set_tools(tools))?;
         Ok(())
     }
 
@@ -289,19 +412,21 @@ impl PyModelContext {
             None => Vec::new(),
         };
         let tools = tools_arg(py, tools)?;
-        let inner = self.handle.inner.clone();
+        let handle = self.handle.clone();
         let window = block(py, async move {
-            let mut context = inner.lock().await;
-            context
-                .get_context_window(
-                    system_messages,
-                    tools,
-                    window_size,
-                    dialogue_round,
-                    &mut HashMap::new(),
-                )
-                .await
-        });
+            let mut context = handle.lock().await?;
+            Ok::<_, PyErr>(
+                context
+                    .get_context_window(
+                        system_messages,
+                        tools,
+                        window_size,
+                        dialogue_round,
+                        &mut HashMap::new(),
+                    )
+                    .await,
+            )
+        })?;
         Ok(PyContextWindow { inner: window })
     }
 
@@ -312,11 +437,11 @@ impl PyModelContext {
                 context.get_messages().to_vec(),
                 context.get_tools().to_vec(),
             )
-        });
+        })?;
         let value = json!({
             "session_id": self.handle.session_id,
             "context_id": self.handle.context_id,
-            "messages": serde_json::to_value(messages).unwrap_or(Value::Null),
+            "messages": messages_wire(&messages)?,
             "tools": serde_json::to_value(tools).unwrap_or(Value::Null),
         });
         value_to_py(py, &value)
@@ -411,7 +536,7 @@ impl PyContextEngine {
         }
 
         let handle = ContextHandle {
-            inner: Arc::new(tokio::sync::Mutex::new(context)),
+            source: ContextSource::Shared(Arc::new(tokio::sync::Mutex::new(context))),
             session_id,
             context_id,
         };
@@ -542,11 +667,11 @@ impl PyContextProcessor {
         let messages = messages_arg(py, "messages", messages)?;
         let handle = context_handle_arg(context)?;
         let processor = self.inner.clone();
-        Ok(block(py, async move {
+        block(py, async move {
             let mut processor = processor.lock().await;
-            let context = handle.inner.lock().await;
-            processor.trigger_add_messages(&*context, &messages)
-        }))
+            let context = handle.lock().await?;
+            Ok(processor.trigger_add_messages(&*context, &messages))
+        })
     }
 
     /// Transform/filter an incoming message batch: `(event, messages)`.
@@ -562,16 +687,19 @@ impl PyContextProcessor {
         let original = messages.clone();
         let result = block(py, async move {
             let mut processor = processor.lock().await;
-            let mut context = handle.inner.lock().await;
-            processor.on_add_messages(&mut *context, messages).await
-        });
+            let mut context = handle.lock().await?;
+            Ok::<_, PyErr>(processor.on_add_messages(&mut *context, messages).await)
+        })?;
         let ProcessResult {
             event,
             messages: batch,
             ..
         } = result;
         let messages = batch.unwrap_or(original);
-        Ok((event_to_py!(py, event), to_py!(py, &messages)?))
+        Ok((
+            event_to_py!(py, event),
+            value_to_py(py, &messages_wire(&messages)?)?,
+        ))
     }
 
     /// Whether the processor wants to intervene before a window is returned.
@@ -584,11 +712,11 @@ impl PyContextProcessor {
         let window = window_arg(py, context_window)?;
         let handle = context_handle_arg(context)?;
         let processor = self.inner.clone();
-        Ok(block(py, async move {
+        block(py, async move {
             let mut processor = processor.lock().await;
-            let context = handle.inner.lock().await;
-            processor.trigger_get_context_window(&*context, &window)
-        }))
+            let context = handle.lock().await?;
+            Ok(processor.trigger_get_context_window(&*context, &window))
+        })
     }
 
     /// Mutate an outgoing window: `(event, context_window)`.
@@ -604,9 +732,9 @@ impl PyContextProcessor {
         let original = window.clone();
         let result = block(py, async move {
             let mut processor = processor.lock().await;
-            let mut context = handle.inner.lock().await;
-            processor.on_get_context_window(&mut *context, window).await
-        });
+            let mut context = handle.lock().await?;
+            Ok::<_, PyErr>(processor.on_get_context_window(&mut *context, window).await)
+        })?;
         let ProcessResult {
             event,
             context_window,
@@ -654,8 +782,8 @@ impl PyContextProcessor {
         let content = content.to_string();
         let offload_handle = offload_handle.map(str::to_string);
         let message = block(py, async move {
-            let mut context = handle.inner.lock().await;
-            core_offload_messages(
+            let mut context = handle.lock().await?;
+            Ok::<_, PyErr>(core_offload_messages(
                 &role,
                 &content,
                 &messages,
@@ -663,8 +791,8 @@ impl PyContextProcessor {
                 offload_handle.as_deref(),
                 &offload,
                 &extra,
-            )
-        });
+            ))
+        })?;
         match message {
             Some(message) => Ok(Some(to_py!(py, &message)?)),
             None => Ok(None),
@@ -677,11 +805,19 @@ impl PyContextProcessor {
 }
 
 /// Extract the context handle behind a `ModelContext` argument.
+///
+/// 同时接受 Rust `PyModelContext` 与 Python 包装层
+/// （`openjiuwen_py.context.ModelContext`，通过 `_inner` 暴露底层对象）。
 fn context_handle_arg(context: &Bound<'_, PyAny>) -> PyResult<ContextHandle> {
-    context
-        .extract::<PyRef<'_, PyModelContext>>()
-        .map(|context| context.handle.clone())
-        .map_err(|_| PyValueError::new_err("context must be a ModelContext"))
+    if let Ok(context) = context.extract::<PyRef<'_, PyModelContext>>() {
+        return Ok(context.handle.clone());
+    }
+    if let Ok(inner) = context.getattr("_inner") {
+        if let Ok(context) = inner.extract::<PyRef<'_, PyModelContext>>() {
+            return Ok(context.handle.clone());
+        }
+    }
+    Err(PyValueError::new_err("context must be a ModelContext"))
 }
 
 // ---------------------------------------------------------------- usage helper

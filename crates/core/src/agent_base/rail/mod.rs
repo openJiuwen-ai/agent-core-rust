@@ -25,7 +25,9 @@ mod tool_call_inputs_with_meta_builder;
 #[cfg(test)]
 mod tests;
 
-pub use agent_callback_context::{AgentCallbackContext, InvocationContext};
+pub use agent_callback_context::{
+    AgentCallbackContext, InvocationContext, SHARED_MODEL_CONTEXT_KEY,
+};
 pub use agent_callback_event::AgentCallbackEvent;
 pub use agent_callback_firer::AgentCallbackFirer;
 // 契约面（原路径）：crate 内当前无消费者，保留以免破坏既有导出。

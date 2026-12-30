@@ -227,6 +227,65 @@ impl AgentRail for RejectBeforeInvokeRail {
     }
 }
 
+#[derive(Default)]
+struct CancelDuringCleanup {
+    events: Arc<Mutex<Vec<AgentCallbackEvent>>>,
+}
+
+#[async_trait]
+impl AgentRail for CancelDuringCleanup {
+    async fn fire_mut(
+        &self,
+        event: AgentCallbackEvent,
+        ctx: &mut AgentCallbackContext<'_>,
+    ) -> Result<(), BaseError> {
+        if event == AgentCallbackEvent::AfterInvoke {
+            ctx.invocation.cancellation_token().cancel();
+        }
+        if matches!(
+            event,
+            AgentCallbackEvent::AfterInvoke | AgentCallbackEvent::InvokeCompleted
+        ) {
+            self.events.lock().unwrap().push(event);
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cancellation_inside_after_invoke_suppresses_completion_in_both_loops() {
+    use openjiuwen_core::agents::rail::InvocationContext;
+    use openjiuwen_core::session::create_agent_session;
+
+    for streaming in [false, true] {
+        let mut agent = agent();
+        let rail = CancelDuringCleanup::default();
+        let events = rail.events.clone();
+        BaseAgent::register_rail(&mut agent, Box::new(rail))
+            .await
+            .unwrap();
+        let session = create_agent_session(None, Some("rail-metadata"));
+        let invocation = InvocationContext::default();
+        let result = if streaming {
+            agent
+                .react_loop_stream_shared_session(&session, "stop", invocation)
+                .await
+        } else {
+            agent
+                .react_loop_invoke_shared_session(&session, "stop", invocation)
+                .await
+        };
+        assert!(result.unwrap_err().is_termination());
+        assert_eq!(*events.lock().unwrap(), [AgentCallbackEvent::AfterInvoke]);
+        session
+            .checkpointer()
+            .unwrap()
+            .release(session.get_session_id())
+            .await
+            .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn boxed_base_agent_stream_emits_error_frame_when_before_invoke_fails() {
     let mut agent = agent();
@@ -245,4 +304,40 @@ async fn boxed_base_agent_stream_emits_error_frame_when_before_invoke_fails() {
         .expect("stream must expose a rail failure as an error frame");
     assert_eq!(error.payload["result_type"], "error");
     assert_eq!(error.payload["output"], "before invoke rejected");
+}
+
+#[tokio::test]
+async fn cancelled_request_keeps_prior_context_and_session_edits_survive_reload() {
+    use openjiuwen_core::agents::rail::InvocationContext;
+    use openjiuwen_core::session::create_agent_session;
+
+    let mut agent = agent();
+    let session = create_agent_session(None, Some("rail-metadata"));
+    let id = session.get_session_id();
+    assert!(agent.session_context_mut(id).is_none());
+    agent
+        .react_loop_invoke_shared_session(&session, "first", InvocationContext::default())
+        .await
+        .unwrap();
+    let context = agent.session_context_mut(id).unwrap();
+    let mut messages = context.get_messages().to_vec();
+    messages.last_mut().unwrap().content = json!("edited");
+    context.set_messages(messages);
+    agent.save_session_context(&session).await.unwrap();
+    agent.clear_session_context(id);
+    assert!(agent.session_context_mut(id).is_none());
+
+    let mut invocation = InvocationContext::default();
+    let cancellation = invocation.cancellation_token();
+    let pending = invocation.clone();
+    cancellation.cancel();
+    let error = agent
+        .react_loop_invoke_shared_session(&session, "cancel before admission", pending)
+        .await
+        .unwrap_err();
+    assert!(error.is_termination());
+    let history = agent.session_context_mut(id).unwrap().get_messages();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1].content_str(), "edited");
+    session.checkpointer().unwrap().release(id).await.unwrap();
 }

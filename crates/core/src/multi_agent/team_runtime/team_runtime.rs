@@ -151,6 +151,21 @@ impl TeamSessionLookup for RuntimeLookup {
     }
 }
 
+/// 区分本地拒绝和已委托消息总线但无法确认执行结果的失败。
+pub(in crate::multi_agent) struct P2pSendFailure {
+    pub(in crate::multi_agent) error: BaseError,
+    pub(in crate::multi_agent) dispatch_attempted: bool,
+}
+
+impl P2pSendFailure {
+    pub(super) fn rejected(error: BaseError) -> Self {
+        Self {
+            error,
+            dispatch_attempted: false,
+        }
+    }
+}
+
 /// 自洽的多 agent 通信运行时（Python `TeamRuntime`）。
 ///
 /// ```ignore
@@ -508,14 +523,30 @@ impl TeamRuntime {
         timeout: Option<f64>,
         metadata: HashMap<String, Value>,
     ) -> Result<Value, BaseError> {
+        self.send_with_metadata_detailed(message, recipient, sender, session_id, timeout, metadata)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    // 派发状态与真正决定发送的路由检查共用一次查询，避免并发注册使预查结果失效。
+    pub(super) async fn send_with_metadata_detailed(
+        &self,
+        message: Value,
+        recipient: &str,
+        sender: &str,
+        session_id: Option<&str>,
+        timeout: Option<f64>,
+        metadata: HashMap<String, Value>,
+    ) -> Result<Value, P2pSendFailure> {
+        let reject = |reason: &str| P2pSendFailure::rejected(execution_error(reason));
         if sender.is_empty() {
-            return Err(execution_error("sender is required for message tracing"));
+            return Err(reject("sender is required for message tracing"));
         }
         if recipient.is_empty() {
-            return Err(execution_error("recipient is required"));
+            return Err(reject("recipient is required"));
         }
         if !self.has_agent(recipient) {
-            return Err(execution_error(&format!(
+            return Err(reject(&format!(
                 "Recipient '{recipient}' not registered in runtime"
             )));
         }
@@ -538,7 +569,10 @@ impl TeamRuntime {
                 let error_msg =
                     format!("Failed to send message from '{sender}' to '{recipient}': {error}");
                 log::error!("[TeamRuntime] {error_msg}");
-                execution_error(&error_msg)
+                P2pSendFailure {
+                    error: execution_error(&error_msg),
+                    dispatch_attempted: true,
+                }
             })
     }
 

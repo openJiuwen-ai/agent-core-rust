@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use serde_json::{json, Value};
@@ -16,7 +16,6 @@ use openjiuwen_core::controller::{
     AsyncTaskManager, ControllerConfig, Task, TaskFilter, TaskManagerState, TaskStatus,
 };
 
-use crate::runtime::runtime;
 use crate::util::{arg, arg_value, block, err, py_to_value, to_py, value_to_py};
 
 fn task_manager() -> &'static Arc<AsyncTaskManager> {
@@ -95,7 +94,7 @@ fn create_task(py: Python<'_>, task_json: &str) -> PyResult<String> {
     let task: Task = serde_json::from_str(task_json)
         .map_err(|e| PyValueError::new_err(format!("task_json: {e}")))?;
     let manager = task_manager().clone();
-    py.allow_threads(|| runtime().block_on(manager.add_task(task.clone())))
+    block(py, manager.add_task(task.clone()))
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
     serde_json::to_string(&task)
         .map_err(|e| PyValueError::new_err(format!("serialize task: {e}")))
@@ -109,8 +108,7 @@ fn get_task(py: Python<'_>, task_id: &str) -> PyResult<String> {
         ..Default::default()
     };
     let manager = task_manager().clone();
-    let tasks = py
-        .allow_threads(|| runtime().block_on(manager.get_task(&filter)))
+    let tasks = block(py, manager.get_task(&filter))
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
     serde_json::to_string(&tasks)
         .map_err(|e| PyValueError::new_err(format!("serialize tasks: {e}")))
@@ -120,7 +118,7 @@ fn get_task(py: Python<'_>, task_id: &str) -> PyResult<String> {
 #[pyfunction]
 fn list_tasks(py: Python<'_>) -> PyResult<String> {
     let manager = task_manager().clone();
-    let tasks = py.allow_threads(|| runtime().block_on(manager.get_all_tasks()));
+    let tasks = block(py, manager.get_all_tasks());
     serde_json::to_string(&tasks)
         .map_err(|e| PyValueError::new_err(format!("serialize tasks: {e}")))
 }
@@ -159,11 +157,23 @@ fn status_from_name(name: &str) -> PyResult<StatusCode> {
 
 /// Python `BaseError` exception built from a core error (`to_map` document).
 ///
-/// `to_map` 文档不携带错误类别标志，这里把 `fatal` / `recoverable`
-/// 作为关键字参数一并传给 `BaseError._from_map`，保证 Rust 侧抛出的
-/// 错误在 Python 侧保留与参考实现一致的控制语义。
+/// 若错误详情里带着暂存的原始 Python 异常（`details.python_exception.id`，由
+/// `crate::errors::py_err_to_base_error` 写入），直接重抛该异常对象，保留原始
+/// 类型、消息与堆栈（例如 rail `AbortError` 的 `cause`）。
+/// 其余错误单独传递 `to_map` 未包含的 `fatal` 和 `recoverable` 标志。
 pub fn base_error_to_py(error: &BaseError) -> PyErr {
-    let map = error.to_map().to_string();
+    let document = error.to_map();
+    if let Some(id) = document
+        .get("details")
+        .and_then(|details| details.get("python_exception"))
+        .and_then(|info| info.get("id"))
+        .and_then(|id| id.as_u64())
+    {
+        if let Some(exception) = crate::errors::take_exception(id) {
+            return Python::with_gil(|py| PyErr::from_value_bound(exception.bind(py).clone()));
+        }
+    }
+    let map = document.to_string();
     let fatal = error.is_fatal();
     let recoverable = error.is_recoverable();
     Python::with_gil(|py| {
