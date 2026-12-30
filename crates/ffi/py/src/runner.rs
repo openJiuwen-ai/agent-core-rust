@@ -25,7 +25,6 @@ use openjiuwen_core::sys_operation::SysOperationCard;
 use openjiuwen_core::tools::{LocalFunction, Tool, ToolCard, ToolInfo};
 
 use crate::model::PyModel;
-use crate::runtime::runtime;
 use crate::util::{arg, arg_value, block, err, tag_strategy, to_py, value_to_py};
 
 // ---------------------------------------------------------------- remote client
@@ -126,8 +125,7 @@ fn remote_client_invoke(
         .ok_or_else(|| PyValueError::new_err(format!("unknown remote client handle: {handle}")))?;
     let inputs: HashMap<String, Value> = serde_json::from_str(inputs_json)
         .map_err(|e| PyValueError::new_err(format!("inputs_json: {e}")))?;
-    let result = py
-        .allow_threads(|| runtime().block_on(client.invoke(inputs, timeout)))
+    let result = block(py, client.invoke(inputs, timeout))
         .map_err(|e| PyRuntimeError::new_err(format!("{e}")))?;
     serde_json::to_string(&result)
         .map_err(|e| PyValueError::new_err(format!("serialize result: {e}")))
@@ -142,8 +140,7 @@ fn remote_client_start(py: Python<'_>, handle: &str) -> PyResult<()> {
         .get(handle)
         .cloned()
         .ok_or_else(|| PyValueError::new_err(format!("unknown remote client handle: {handle}")))?;
-    py.allow_threads(|| runtime().block_on(client.start()))
-        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    block(py, client.start()).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
 }
 
 /// `remote_client_stop(handle)`.
@@ -154,8 +151,7 @@ fn remote_client_stop(py: Python<'_>, handle: &str) -> PyResult<()> {
         .map_err(|e| PyRuntimeError::new_err(format!("registry lock: {e}")))?
         .remove(handle)
         .ok_or_else(|| PyValueError::new_err(format!("unknown remote client handle: {handle}")))?;
-    py.allow_threads(|| runtime().block_on(client.stop()))
-        .map_err(|e| PyRuntimeError::new_err(format!("{e}")))
+    block(py, client.stop()).map_err(|e| PyRuntimeError::new_err(format!("{e}")))
 }
 
 // ---------------------------------------------------------------- tool card
@@ -329,12 +325,24 @@ impl PyTool {
     }
 }
 
-fn tool_of(obj: &Bound<'_, PyAny>) -> PyResult<Arc<dyn Tool>> {
+/// 把 Python 侧工具对象适配成 core `Tool`。
+///
+/// 支持三类对象：
+/// - 旧版 Rust `Tool` / `LocalFunction`（`Tool(card, func)` 单参 handler 语义）；
+/// - 纯 Python `Tool` 子类与 `LocalFunction`（`openjiuwen_py.tool`），注册时才构造
+///   [`crate::tool_bridge::PyToolBridge`]。
+fn tool_of(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Arc<dyn Tool>> {
     if let Ok(tool) = obj.extract::<PyRef<PyTool>>() {
         return Ok(tool.inner.clone());
     }
+    if let Ok(local) = obj.extract::<PyRef<PyLocalFunction>>() {
+        return Ok(local.inner.clone());
+    }
+    if obj.hasattr("card")? && obj.hasattr("invoke")? {
+        return Ok(Arc::new(crate::tool_bridge::PyToolBridge::new(py, obj)?));
+    }
     Err(PyValueError::new_err(
-        "tool must be a Tool (wrap callables with Tool(card, func))",
+        "tool must be a Tool / LocalFunction (wrap plain callables with LocalFunction(card, func))",
     ))
 }
 
@@ -587,6 +595,11 @@ pub struct PyResourceMgr;
 
 #[pymethods]
 impl PyResourceMgr {
+    /// 兼容旧版 Runner 以方法访问全局句柄的写法。
+    fn __call__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
     #[new]
     fn new() -> Self {
         Self
@@ -595,7 +608,7 @@ impl PyResourceMgr {
     // ---- tools ---------------------------------------------------------
     #[pyo3(signature = (tool, tag=None, refresh=false))]
     fn add_tool(&self, py: Python<'_>, tool: &Bound<'_, PyAny>, tag: Option<&str>, refresh: bool) -> PyResult<()> {
-        let tool = tool_of(tool)?;
+        let tool = tool_of(py, tool)?;
         let tag = tag.map(str::to_string);
         let mgr = Runner::resource_mgr();
         block(py, async move {
@@ -1051,6 +1064,13 @@ fn model_of(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Arc<Model>> {
     if let Ok(model) = obj.extract::<PyRef<PyModel>>() {
         return Ok(model.inner_arc());
     }
+    // Python 包装层（`openjiuwen_py.model.Model`）通过 `_inner` 暴露底层对象，
+    // 与 `context_handle_arg` 的解包方式保持一致。
+    if let Ok(inner) = obj.getattr("_inner") {
+        if let Ok(model) = inner.extract::<PyRef<PyModel>>() {
+            return Ok(model.inner_arc());
+        }
+    }
     let value = arg_value(py, "model", obj)?;
     crate::model::model_from_value(py, &value)
 }
@@ -1076,7 +1096,7 @@ fn string_result_doc(result: &Arc<dyn RResult<String>>) -> Value {
 // ---------------------------------------------------------------- callback framework
 
 /// `CallbackFramework` handle (process-global, `Runner.callback_framework()`).
-#[pyclass(name = "CallbackFramework")]
+#[pyclass(name = "CallbackFramework", dict)]
 pub struct PyCallbackFramework {
     pub(crate) inner: Arc<CallbackFramework>,
 }
@@ -1098,6 +1118,11 @@ fn py_callback(func: PyObject) -> Arc<dyn Fn(HashMap<String, Value>) -> Value + 
 
 #[pymethods]
 impl PyCallbackFramework {
+    /// 兼容旧版 Runner 以方法访问全局句柄的写法。
+    fn __call__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
     fn events(&self, py: Python<'_>) -> Vec<String> {
         let inner = self.inner.clone();
         block(py, async move { inner.events().await })
@@ -1177,6 +1202,27 @@ impl PyCallbackFramework {
         value_to_py(py, &json!(stats))
     }
 
+    /// 异步派发 JSON 事件，使用与同步 trigger_event 相同的 Core 注册表。
+    #[pyo3(signature = (event, *args, **kwargs))]
+    fn trigger(
+        &self,
+        py: Python<'_>,
+        event: String,
+        args: &Bound<'_, pyo3::types::PyTuple>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyObject> {
+        let inner = self.inner.clone();
+        let args = arg!(py, "args", args)?;
+        let kwargs = match kwargs {
+            Some(fields) => arg!(py, "kwargs", fields)?,
+            None => HashMap::new(),
+        };
+        crate::bridge::into_coroutine(py, async move {
+            let values = inner.trigger(&event, args, kwargs).await;
+            Python::with_gil(|py| value_to_py(py, &json!(values)))
+        })
+    }
+
     fn trigger_event(&self, py: Python<'_>, event: &str) -> PyResult<PyObject> {
         let inner = self.inner.clone();
         let event = event.to_string();
@@ -1231,7 +1277,7 @@ impl PyRunner {
         to_py!(py, &Runner::get_config())
     }
 
-    #[staticmethod]
+    #[classattr]
     fn resource_mgr() -> PyResourceMgr {
         PyResourceMgr
     }
@@ -1302,7 +1348,7 @@ impl PyRunner {
         value_to_py(py, &output)
     }
 
-    #[staticmethod]
+    #[classattr]
     fn callback_framework() -> PyCallbackFramework {
         PyCallbackFramework {
             inner: Runner::callback_framework(),

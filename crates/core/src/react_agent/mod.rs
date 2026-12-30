@@ -11,11 +11,13 @@
 //! `react_agent` 和 `controller` feature 时编译并导出。
 
 pub(crate) mod agent_registry;
+mod execution;
 pub mod react_agent;
 #[cfg(feature = "controller")]
 mod react_task_executor;
 pub mod runtime;
 
+pub use self::execution::{IterationLimitAction, ReActExecutionOptions};
 pub use self::react_agent::ReActAgent;
 #[cfg(feature = "controller")]
 pub use self::react_task_executor::ReactTaskExecutor;

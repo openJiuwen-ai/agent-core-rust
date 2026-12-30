@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+import warnings
 
 from .._rust import (
     interrupt_answer,
@@ -53,7 +54,18 @@ def termination_reason_of(exc: BaseException | None) -> str | None:
 
 
 def rail(func=None, **metadata):
-    """Mark a method as a rail hook (Python-side decorator parity)."""
+    """Mark a method as a rail hook (Python-side decorator parity).
+
+    .. deprecated::
+        请改用 ``openjiuwen_py.single_agent.rail(before=, after=, on_exception=)``；
+        本函数只给函数打 ``fn.__rail__`` 元数据，不参与任何派发。
+    """
+    warnings.warn(
+        "openjiuwen_py.react.rail is deprecated; use openjiuwen_py.single_agent.rail "
+        "(before=/after=/on_exception=) instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
 
     def decorate(fn):
         fn.__rail__ = {"name": metadata.get("name", fn.__name__), **metadata}

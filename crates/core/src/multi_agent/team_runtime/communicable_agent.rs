@@ -38,7 +38,7 @@ use std::sync::{Arc, Weak};
 use serde_json::Value;
 
 use crate::common::exception::{build_error_with_kv, BaseError, StatusCode};
-use crate::multi_agent::team_runtime::team_runtime::TeamRuntime;
+use crate::multi_agent::team_runtime::team_runtime::{P2pSendFailure, TeamRuntime};
 
 /// 未绑定运行时时的错误文案（Python `communicable_agent.py:89-90` 与
 /// `:100-101` 两处同文案，`runtime` / `agent_id` 两个属性共用）。
@@ -137,16 +137,25 @@ impl CommunicableAgent {
         timeout: Option<f64>,
         metadata: HashMap<String, Value>,
     ) -> Result<Value, BaseError> {
-        let runtime = self.runtime()?;
-        let agent_id = self.agent_id()?.to_string();
+        self.send_with_metadata_detailed(message, recipient, session_id, timeout, metadata)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    /// 绑定失败时尚未进入运行时，其他失败的派发状态由实际发送方提供。
+    pub(in crate::multi_agent) async fn send_with_metadata_detailed(
+        &self,
+        message: Value,
+        recipient: &str,
+        session_id: Option<&str>,
+        timeout: Option<f64>,
+        metadata: HashMap<String, Value>,
+    ) -> Result<Value, P2pSendFailure> {
+        let runtime = self.runtime().map_err(P2pSendFailure::rejected)?;
+        let agent_id = self.agent_id().map_err(P2pSendFailure::rejected)?;
         runtime
-            .send_with_metadata(
-                message,
-                recipient,
-                &agent_id,
-                session_id,
-                timeout,
-                metadata,
+            .send_with_metadata_detailed(
+                message, recipient, agent_id, session_id, timeout, metadata,
             )
             .await
     }

@@ -1,7 +1,7 @@
 """`openjiuwen.core.single_agent` bindings.
 
-`Session` and `BaseAgent` come straight from the Rust core through
-``openjiuwen_py._rust``; ``ToolCallInterruptRequest`` is the Python-side view of
+`Session` is the async facade from ``openjiuwen_py.session``. `BaseAgent` comes
+from ``openjiuwen_py._rust``. ``ToolCallInterruptRequest`` is the Python-side view of
 ``openjiuwen_core::agents::ToolCallInterruptRequest`` — its core fields
 (`tool_call_id` / `tool_name` and the inherited request fields) are produced by
 the core `from_tool_call`, and the Python-only extras (`tool_args` / `index` /
@@ -12,16 +12,52 @@ from __future__ import annotations
 
 import json
 
+from .callbacks import (
+    AbortError,
+    AgentCallbackContext,
+    AgentCallbackManager,
+    AgentRail,
+    ForceFinishRequest,
+    RetryRecord,
+    RetryRequest,
+    rail,
+)
+from .react_agent import AbilityManager, AddAbilityResult, ReActAgent, ReActAgentConfig
+from .types import (
+    AgentCallbackEvent,
+    AgentCard,
+    InvokeInputs,
+    ModelCallInputs,
+    ToolCallInputs,
+)
 from .._rust import (
     BaseAgent,
-    Session,
     tool_call_interrupt_request_from_tool_call,
 )
+from ..session import Session, create_agent_session
 
 __all__ = [
+    "AbilityManager",
+    "AddAbilityResult",
+    "AbortError",
+    "AgentCallbackContext",
+    "AgentCallbackEvent",
+    "AgentCallbackManager",
+    "AgentRail",
+    "AgentCard",
     "BaseAgent",
+    "ForceFinishRequest",
+    "InvokeInputs",
+    "ModelCallInputs",
+    "ReActAgent",
+    "ReActAgentConfig",
+    "RetryRecord",
+    "RetryRequest",
     "Session",
+    "ToolCallInputs",
     "ToolCallInterruptRequest",
+    "create_agent_session",
+    "rail",
 ]
 
 #: Serialized value of ``AgentTerminationReason.TOOL_INTERRUPT``.

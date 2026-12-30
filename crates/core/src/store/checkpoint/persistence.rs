@@ -806,15 +806,7 @@ impl Checkpointer for PersistenceCheckpointer {
         inputs: Option<&Value>,
     ) -> Result<(), BaseError> {
         self.agent_storage.recover(session, None)?;
-        if let Some(inputs) = inputs {
-            let mut m = Map::new();
-            m.insert(
-                INTERACTIVE_INPUT.to_string(),
-                Value::Array(vec![inputs.clone()]),
-            );
-            session.update_state(m)?;
-        }
-        Ok(())
+        super::seed_agent_input(session, inputs)
     }
 
     fn interrupt_agent_execute(&self, session: &dyn CheckpointSession) -> Result<(), BaseError> {

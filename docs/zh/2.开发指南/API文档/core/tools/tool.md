@@ -24,6 +24,23 @@ pub fn with_timeout_ms(self, timeout_ms: u64) -> Self;
 pub fn tool_info(&self) -> ToolInfo;
 ```
 
+在[并行模式](../agents/agent.md#reactconfig)下，默认允许工具并行执行。将工具卡的 `properties["parallel_safe"]` 设为 `false` 可让该工具独占执行。对于允许并行的工具，可设置非空白的 `properties["resource_key"]`，让访问同一资源的调用按顺序执行。
+
+```rust
+use openjiuwen_core::tools::ToolCard;
+use serde_json::json;
+
+let mut exclusive = ToolCard::new("move", "move", "Move the arm");
+exclusive.properties["parallel_safe"] = json!(false);
+
+let mut capture = ToolCard::new("capture", "capture", "Take a photo");
+capture.properties["resource_key"] = json!("camera");
+```
+
+[Python ToolCard](../../py/tool/tool_card.md) 继续使用顶层 `parallel_safe` 参数。绑定层将显式布尔值写入同名属性，并保留 `resource_key` 等其他属性。传入的原始卡片缺少该参数或其值为 `null` 时，绑定层保留原有属性。
+
+启用并行执行时，ReAct 向实际派发工具的管理器查询 `AbilityManager::tool_policy(&ToolCall)`。返回类型为 `Result<(bool, Option<String>), BaseError>`。第一项表示是否允许并行，第二项是互斥资源键，默认值为 `Ok((true, None))`。内置管理器读取工具卡，Supervisor 的 P2P 管理器从其本地注册表查询工具。Python 绑定在没有静态键时按文件路径解析资源。回调改写工具名或参数后会重新查询，解析失败时停止尚未开始的派发。
+
 ## trait Tool
 
 ```rust

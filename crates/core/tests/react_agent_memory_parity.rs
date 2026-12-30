@@ -18,7 +18,7 @@ use async_trait::async_trait;
 use futures::Stream;
 use openjiuwen_core::{
     agents::rail::{AgentCallbackContext, AgentCallbackEvent, AgentRail, InvocationContext},
-    agents::{AgentCard, BaseAgent, ReActAgent, ReActConfig, ReActAgentMemoryRail},
+    agents::{AgentCard, BaseAgent, ReActAgent, ReActAgentMemoryRail, ReActConfig},
     common::{exception::BaseError, schema::Param},
     memory::{
         long_term::{LongTermMemory, RecentMessagesRequest},
@@ -431,19 +431,28 @@ async fn only_the_final_overridden_answer_is_written_for_invoke_and_stream() {
 }
 
 #[tokio::test]
-async fn recall_failure_propagates_before_the_model_is_called() {
-    // Variable recall needs an initialized store; the configured rail must
-    // propagate that error rather than silently run without memory.
+async fn recall_failure_allows_the_model_to_answer() {
+    // 未初始化存储时，直接读取变量会失败，Rail 应当允许模型在缺少记忆时回答。
     let rail = memory_rail(Arc::new(LongTermMemory::new()));
+    let recall_error = rail
+        .engine()
+        .get_variables(
+            openjiuwen_core::memory::long_term::VariableNames::All,
+            "alice",
+            "react-memory-test",
+        )
+        .await
+        .unwrap_err();
     for streaming in [false, true] {
+        let session_id = format!("recall-error-{streaming}");
         let mut agent = ReActAgent::with_config(
-            AgentCard::new("recall-error", "test", ""),
+            AgentCard::new(&session_id, "test", ""),
             config("recall-error"),
         );
         register_memory(&mut agent, &rail).await;
-        let (llm, seen) = model("must not be called");
+        let (llm, seen) = model("answer without memory");
         agent.set_llm(Some(llm));
-        let mut session = create_agent_session(Some("recall-error"), Some("recall-error"));
+        let mut session = create_agent_session(Some(&session_id), Some(&session_id));
         let result = if streaming {
             agent
                 .react_loop_stream_with_context(&mut session, "hello", rail_invocation("alice"))
@@ -452,11 +461,30 @@ async fn recall_failure_propagates_before_the_model_is_called() {
             agent
                 .react_loop_invoke_with_context(&mut session, "hello", rail_invocation("alice"))
                 .await
-        };
-        assert!(result.is_err());
-        assert!(seen.lock().unwrap().is_empty());
+        }
+        .unwrap();
+        assert_eq!(result["result_type"], "answer");
+        assert_eq!(result["output"], "answer without memory");
+        {
+            let requests = seen.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            let messages = &requests[0];
+            assert!(messages
+                .iter()
+                .any(|m| m.role == "user" && m.content_str() == "hello"));
+            let prompt = messages
+                .iter()
+                .map(BaseMessage::content_str)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!prompt.contains("sys_memory_variables"));
+            assert!(prompt.contains("sys_long_term_memory: []"));
+            assert!(!prompt.contains(recall_error.message()));
+        }
+
+        // 同一个未初始化的存储也会导致后台写入失败，写入错误由调用方单独获取。
+        rail.drain().await.unwrap_err();
     }
-    rail.wait_for_memory().await.unwrap();
 }
 
 #[tokio::test]
