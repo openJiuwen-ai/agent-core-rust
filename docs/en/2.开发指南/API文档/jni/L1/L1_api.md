@@ -1,8 +1,8 @@
 # L1 profile Java/JNI API summary
 
-[简体中文](../../../../zh/2.开发指南/API文档/jni/L1/L1_api.md)
+[简体中文](../../../../../zh/2.开发指南/API文档/jni/L1/L1_api.md)
 
-This page summarizes the public Java API for Android / JNI profile **`l1`**. Full method signatures: [OpenJiuwen Rust API (JNI) guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>) (Chinese). Feature trimming: [JNI guide](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md), [Rust guide](../../../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md).
+This page summarizes the public Java API for Android / JNI profile **`l1`**. Full method signatures: [OpenJiuwen Rust API (JNI) guide](<../../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>) (Chinese). Feature trimming: [JNI guide](../../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md), [Rust guide](../../../../../architecture/rust编译特性与功能裁剪/en/Rust编译特性与功能裁剪.md).
 
 ## 1. Profile
 
@@ -16,9 +16,9 @@ core_profile=l1
 
 ### 1.1 Layout rules
 
-1. The **Module** column matches the Layer / module names in [JNI compilation features](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md) §1.1 (`models`, `tools`, `runner`, `react_agent`, `duplex_agent`, `multi_agent`, `a2a_client`, …). Modules not enabled on this profile are omitted.
+1. The **Module** column matches the Layer / module names in [JNI compilation features](../../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md) §1.1 (`models`, `tools`, `runner`, `react_agent`, `duplex_agent`, `multi_agent`, `a2a_client`, …). Modules not enabled on this profile are omitted.
 2. **`common (shared base)`** is not a Cargo-matrix row; it documents shared SysOperation / logging / error types present on every profile.
-3. **Table 1 (functional APIs)**: the Interface column uses method / entry symbols; Description is English prose. Full signatures: [JNI API guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>).
+3. **Table 1 (functional APIs)**: the Interface column uses method / entry symbols; Description is English prose. Full signatures: [JNI API guide](<../../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>).
 4. **Table 2 (data structures)**: type names only (schema / config / result / enum); Description is English prose.
 5. **Device profile is non-linear**: do not assume L0 ⊂ L1 ⊂ L2 for `cockipt_device`; follow this page and the matrix column.
 
@@ -92,7 +92,7 @@ core_profile=l1
 
 ## 4. Related links
 
-- [OpenJiuwen Rust API (JNI) guide](<../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>)
-- [JNI compilation features](../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
+- [OpenJiuwen Rust API (JNI) guide](<../../../../../zh/2.开发指南/API文档/OpenJiuwen Rust API (JNI) 文档.md>)
+- [JNI compilation features](../../../../../architecture/rust编译特性与功能裁剪/en/JNI编译特性与功能裁剪.md)
 - [memory (Java/JNI)](../memory.README.md)
 - Sibling profiles: [L0](../L0/L0_api.md) · [cockipt_device](../cokpit_device/cokpit_device_api.md) · [L1](../L1/L1_api.md) · [L2](../L2/L2_api.md)
