@@ -247,7 +247,13 @@ impl RedisStore {
     /// (a real `Map`-as-client has no Rust analogue; use InProcessRedisClient
     /// for that role).
     fn scan_keys(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        let pattern = format!("{prefix}*");
+        // MATCH 会解释模式字符，前缀型适配器则直接匹配字面量。
+        // 用双方都能识别的部分扫描，再由 extract_keys 核对完整前缀。
+        let literal = prefix
+            .split(['*', '?', '[', '\\'])
+            .next()
+            .unwrap_or_default();
+        let pattern = format!("{literal}*");
         let outcome = self.client.scan(&pattern).map_err(StoreError::from)?;
         let raw = outcome.unwrap_or(RedisValue::Null);
         Ok(self.extract_keys(&raw, prefix))
@@ -647,6 +653,116 @@ mod tests {
         assert!(!s.is_exists("user:1").unwrap());
         assert!(!s.is_exists("user:2").unwrap());
         assert!(s.is_exists("other:1").unwrap());
+    }
+
+    // 模拟 Redis MATCH 对 `*`、`?`、`[...]`、`\` 的模式匹配语义。
+    fn redis_glob_matches(pattern: &str, text: &str) -> bool {
+        fn match_slice(pat: &[char], txt: &[char]) -> bool {
+            match pat.first() {
+                None => txt.is_empty(),
+                Some('*') => {
+                    let rest = &pat[1..];
+                    (0..=txt.len()).any(|i| match_slice(rest, &txt[i..]))
+                }
+                Some('?') => !txt.is_empty() && match_slice(&pat[1..], &txt[1..]),
+                Some('\\') => match (pat.get(1), txt.first()) {
+                    (Some(p), Some(t)) if p == t => match_slice(&pat[2..], &txt[1..]),
+                    _ => false,
+                },
+                Some('[') => {
+                    let Some(end) = pat[1..].iter().position(|&c| c == ']') else {
+                        return false;
+                    };
+                    let Some(&ch) = txt.first() else {
+                        return false;
+                    };
+                    let group = &pat[1..1 + end];
+                    group.contains(&ch) && match_slice(&pat[2 + end..], &txt[1..])
+                }
+                Some(p) => txt.first() == Some(p) && match_slice(&pat[1..], &txt[1..]),
+            }
+        }
+        let pat: Vec<char> = pattern.chars().collect();
+        let txt: Vec<char> = text.chars().collect();
+        match_slice(&pat, &txt)
+    }
+
+    struct MatchClient(InProcessRedisClient);
+
+    type Reply = Result<Option<RedisValue>, RedisStoreError>;
+
+    impl RedisClient for MatchClient {
+        fn scan(&self, pattern: &str) -> Reply {
+            let Some(RedisValue::List(all)) = self.0.scan("*")? else {
+                return Ok(Some(RedisValue::List(Vec::new())));
+            };
+            let matched = all
+                .into_iter()
+                .filter(|v| v.as_str().is_some_and(|k| redis_glob_matches(pattern, k)))
+                .collect();
+            Ok(Some(RedisValue::List(matched)))
+        }
+        fn set(&self, key: &str, value: &RedisValue) -> Reply {
+            RedisClient::set(&self.0, key, value)
+        }
+        fn set_conditional(
+            &self,
+            key: &str,
+            value: &RedisValue,
+            nx: bool,
+            ttl: Option<u64>,
+        ) -> Reply {
+            self.0.set_conditional(key, value, nx, ttl)
+        }
+        fn get_string(&self, key: &str) -> Reply {
+            self.0.get_string(key)
+        }
+        fn get_bytes(&self, key: &str) -> Reply {
+            self.0.get_bytes(key)
+        }
+        fn exists(&self, key: &str) -> Reply {
+            self.0.exists(key)
+        }
+        fn delete_many(&self, keys: &[&str]) -> Reply {
+            self.0.delete_many(keys)
+        }
+        fn mget(&self, keys: &[&str]) -> Reply {
+            RedisClient::mget(&self.0, keys)
+        }
+        fn expire(&self, key: &str, ttl: u64) -> Reply {
+            self.0.expire(key, ttl)
+        }
+        fn pipeline(
+            &self,
+        ) -> Result<Option<Box<dyn crate::store::kv::RedisPipeline>>, RedisStoreError> {
+            RedisClient::pipeline(&self.0)
+        }
+        fn is_cluster(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn prefix_operations_match_literal_redis_pattern_characters() {
+        let glob = RedisStore::new(Box::new(MatchClient(InProcessRedisClient::new())));
+        for store in [glob, store()] {
+            for (prefix, other) in [
+                ("a[1]:", "a1:x"),
+                (r"a\:", "a:x"),
+                ("a?:", "ab:x"),
+                ("a*:", "abc:x"),
+            ] {
+                let key = format!("{prefix}x");
+                store.set(&key, &RedisValue::Long(1)).unwrap();
+                store.set(other, &RedisValue::Long(2)).unwrap();
+                let entries = store.get_by_prefix(prefix).unwrap();
+                assert_eq!(entries.len(), 1, "prefix {prefix}");
+                assert!(entries.contains_key(&key));
+                store.delete_by_prefix(prefix, None).unwrap();
+                assert!(!store.is_exists(&key).unwrap());
+                assert!(store.is_exists(other).unwrap());
+            }
+        }
     }
 
     #[test]
