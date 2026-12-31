@@ -43,3 +43,7 @@ fn use_session_type() {
 ```
 
 `Config` 读取内建默认值，再叠加进程环境和线程局部 Workflow 变量；配置对象可以被克隆，但克隆的是快照。需要恢复上下文或任务状态时，应同时协调 Session checkpoint、ContextEngine 和 Controller 的生命周期。
+
+## 持久化检查点的会话隔离
+
+`PersistenceCheckpointer` 的 `session_exists`、`session_exists_sync` 和 `release` 会校验检查点命名空间与尾字段，只匹配直接属于目标 `session_id` 的检查点键。释放 `foo` 时会保留子会话（如 `foo:delegate:<agent>`）和共享 KV 中同前缀的普通业务键，键格式保持不变。

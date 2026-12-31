@@ -41,3 +41,7 @@ fn use_session_type() {
 ```
 
 `Config` reads built-in defaults, then overlays process environment and thread-local Workflow variables. Cloning a config creates a snapshot. Restoring context or task state also requires coordinating Session checkpoints, ContextEngine, and Controller lifecycles.
+
+## Session isolation in persistent checkpoints
+
+`PersistenceCheckpointer::session_exists`, `session_exists_sync`, and `release` verify the checkpoint namespace and trailing field so they only match keys owned directly by the target `session_id`. Releasing `foo` preserves child sessions (such as `foo:delegate:<agent>`) and unrelated KV entries sharing the prefix, without changing the key format.
