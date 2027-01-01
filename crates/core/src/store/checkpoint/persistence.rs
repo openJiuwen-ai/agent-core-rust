@@ -33,9 +33,9 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 
 use super::{
-    build_key, build_key_with_namespace, CheckpointSession, Checkpointer, CheckpointerProvider,
-    GraphStore, SessionSnapshot, SharedCheckpointer, Storage, WorkflowSnapshot, TASK_STATUS_INTERRUPT,
-    SESSION_NAMESPACE_AGENT, SESSION_NAMESPACE_AGENT_TEAM, SESSION_NAMESPACE_WORKFLOW,
+    build_key_with_namespace, CheckpointSession, Checkpointer, CheckpointerProvider, GraphStore,
+    SessionSnapshot, SharedCheckpointer, Storage, WorkflowSnapshot, SESSION_NAMESPACE_AGENT,
+    SESSION_NAMESPACE_AGENT_TEAM, SESSION_NAMESPACE_WORKFLOW, TASK_STATUS_INTERRUPT,
     TYPE_PERSISTENCE, WORKFLOW_NAMESPACE_GRAPH,
 };
 use crate::common::constants::INTERACTIVE_INPUT;
@@ -67,8 +67,7 @@ const GRAPH_DATA_VALUE: &str = "checkpoint_data_value";
 // ---- Rust-extension namespaces for the message-channel snapshots ----
 // (Java's PersistenceCheckpointer has no message channel; these keys persist
 // `SessionSnapshot`/`WorkflowSnapshot` JSON so the trait's save/recover/clear
-// are functional. All keys share the `session_id:` prefix, so `release`'s
-// `deleteByPrefix("session_id:")` clears them too.)
+// are functional. Both namespaces participate in session release.)
 const SESSION_SNAPSHOT_NAMESPACE: &str = "session";
 const SESSION_SNAPSHOT_ENTITY: &str = "snapshot";
 const WORKFLOW_SNAPSHOT_NAMESPACE: &str = "workflow-snapshot";
@@ -77,6 +76,94 @@ const WORKFLOW_SNAPSHOT_NAMESPACE: &str = "workflow-snapshot";
 /// through the checkpointer; Rust converts at the SPI boundary).
 fn map_store_err(e: StoreError) -> BaseError {
     build_error(StatusCode::SessionError, format!("kv store: {e}"))
+}
+
+// 校验键是否直接属于指定会话的检查点命名空间，避免按前缀误命中
+// `<parent>:delegate:<agent>` 等子会话或共享 KV 中的普通业务键。
+fn is_session_checkpoint_key(key: &str, session_id: &str) -> bool {
+    let Some(rest) = key
+        .strip_prefix(session_id)
+        .and_then(|tail| tail.strip_prefix(':'))
+    else {
+        return false;
+    };
+    let Some((ns, tail)) = rest.split_once(':') else {
+        return false;
+    };
+    if ns == SESSION_SNAPSHOT_NAMESPACE {
+        return tail == SESSION_SNAPSHOT_ENTITY;
+    }
+    if ns == WORKFLOW_SNAPSHOT_NAMESPACE {
+        return true;
+    }
+    let Some((_, field)) = tail.rsplit_once(':') else {
+        return false;
+    };
+    matches!(
+        (ns, field),
+        (
+            SESSION_NAMESPACE_AGENT,
+            AGENT_STATE_BLOBS | AGENT_STATE_BLOBS_DUMP_TYPE
+        ) | (
+            SESSION_NAMESPACE_AGENT_TEAM,
+            AGENT_TEAM_STATE_BLOBS | AGENT_TEAM_STATE_BLOBS_DUMP_TYPE
+        ) | (
+            SESSION_NAMESPACE_WORKFLOW,
+            WORKFLOW_STATE_BLOBS
+                | WORKFLOW_STATE_BLOBS_DUMP_TYPE
+                | WORKFLOW_UPDATE_BLOBS
+                | WORKFLOW_UPDATE_BLOBS_DUMP_TYPE
+        ) | (WORKFLOW_NAMESPACE_GRAPH, GRAPH_DATA_TYPE | GRAPH_DATA_VALUE)
+    )
+}
+
+fn is_graph_checkpoint_key(key: &str, session_id: &str, ns_prefix: &str) -> bool {
+    let Some(rest) = key
+        .strip_prefix(session_id)
+        .and_then(|tail| tail.strip_prefix(':'))
+        .and_then(|tail| tail.strip_prefix(WORKFLOW_NAMESPACE_GRAPH))
+        .and_then(|tail| tail.strip_prefix(':'))
+    else {
+        return false;
+    };
+    let Some((ns, field)) = rest.rsplit_once(':') else {
+        return false;
+    };
+    ns.starts_with(ns_prefix) && matches!(field, GRAPH_DATA_TYPE | GRAPH_DATA_VALUE)
+}
+
+fn session_keys(kv: &dyn BaseKVStore, session_id: &str) -> Result<Vec<String>, BaseError> {
+    let prefix = format!("{session_id}:");
+    Ok(kv
+        .get_by_prefix(&prefix)
+        .map_err(map_store_err)?
+        .into_keys()
+        .filter(|key| is_session_checkpoint_key(key, session_id))
+        .collect())
+}
+
+fn graph_keys(
+    kv: &dyn BaseKVStore,
+    session_id: &str,
+    ns_prefix: &str,
+) -> Result<Vec<String>, BaseError> {
+    let prefix = format!("{session_id}:{WORKFLOW_NAMESPACE_GRAPH}:{ns_prefix}");
+    Ok(kv
+        .get_by_prefix(&prefix)
+        .map_err(map_store_err)?
+        .into_keys()
+        .filter(|key| is_graph_checkpoint_key(key, session_id, ns_prefix))
+        .collect())
+}
+
+fn delete_keys(kv: &dyn BaseKVStore, keys: &[String]) -> Result<(), BaseError> {
+    // SQLite 的 batch_delete 按键生成占位符，分批删除避免超出单语句参数上限。
+    const MAX_DELETE_KEYS: usize = 999;
+    for chunk in keys.chunks(MAX_DELETE_KEYS) {
+        let batch: Vec<_> = chunk.iter().map(String::as_str).collect();
+        kv.batch_delete(&batch, None).map_err(map_store_err)?;
+    }
+    Ok(())
 }
 
 /// Serialize a state map to a JSON string for storage.
@@ -578,11 +665,9 @@ impl GraphStore for PersistenceGraphStore {
     }
 
     fn delete(&self, session_id: &str, ns: Option<&str>) {
-        let prefix = match ns {
-            None | Some("") => build_key(&[session_id, WORKFLOW_NAMESPACE_GRAPH]),
-            Some(ns) => build_key_with_namespace(session_id, WORKFLOW_NAMESPACE_GRAPH, ns, &[]),
-        };
-        let _ = self.kv.delete_by_prefix(&prefix, None);
+        if let Ok(keys) = graph_keys(self.kv.as_ref(), session_id, ns.unwrap_or_default()) {
+            let _ = delete_keys(self.kv.as_ref(), &keys);
+        }
     }
 }
 
@@ -627,15 +712,15 @@ impl PersistenceCheckpointer {
         build_key_with_namespace(session_id, WORKFLOW_SNAPSHOT_NAMESPACE, workflow_id, &[])
     }
 
-    /// Synchronous existence check (prefix scan over `session_id:`). Used by
-    /// the sync lifecycle hooks / tests; the async [`Checkpointer::session_exists`]
+    fn has_session(&self, session_id: &str) -> Result<bool, BaseError> {
+        Ok(!session_keys(self.kv.as_ref(), session_id)?.is_empty())
+    }
+
+    /// Synchronous existence check scoped to checkpoint keys of `session_id`.
+    /// Used by sync lifecycle hooks / tests; the async [`Checkpointer::session_exists`]
     /// is the public API.
     pub fn session_exists_sync(&self, session_id: &str) -> bool {
-        let prefix = format!("{session_id}:");
-        self.kv
-            .get_by_prefix(&prefix)
-            .map(|m| !m.is_empty())
-            .unwrap_or(false)
+        self.has_session(session_id).unwrap_or(false)
     }
 }
 
@@ -719,18 +804,12 @@ impl Checkpointer for PersistenceCheckpointer {
     }
 
     async fn session_exists(&self, session_id: &str) -> Result<bool, BaseError> {
-        // Java: `kvStore.getByPrefix(sessionId + ":")` non-empty.
-        let prefix = format!("{session_id}:");
-        let entries = self.kv.get_by_prefix(&prefix).map_err(map_store_err)?;
-        Ok(!entries.is_empty())
+        self.has_session(session_id)
     }
 
     async fn release(&self, session_id: &str) -> Result<(), BaseError> {
-        // Java: `kvStore.deleteByPrefix(sessionId + ":", null)`.
-        let prefix = format!("{session_id}:");
-        self.kv
-            .delete_by_prefix(&prefix, None)
-            .map_err(map_store_err)
+        let keys = session_keys(self.kv.as_ref(), session_id)?;
+        delete_keys(self.kv.as_ref(), &keys)
     }
 
     // ---- lifecycle hooks (Java PersistenceCheckpointer overrides) ----
@@ -1421,6 +1500,84 @@ mod tests {
     }
 
     // ---- release + session_exists (prefix scan) ----
+
+    #[tokio::test]
+    async fn release_keeps_child_sessions_and_unrelated_keys_isolated() {
+        for child in ["foo:delegate:weather", "foo:child"] {
+            let (cp, kv) = cp_with_kv();
+            let session = TestSession::new_agent(child, "worker");
+            session.set_state_updates_map(Map::new());
+            cp.agent_storage.save(&session).unwrap();
+            cp.agent_team_storage.save(&session).unwrap();
+            cp.workflow_storage.save(&session).unwrap();
+            cp.graph_store.save(child, "root:step", Value::Bool(true));
+            let snap = SessionSnapshot::from_messages(&sample_messages());
+            cp.save(child, &snap).await.unwrap();
+            cp.save_workflow(child, "wf-1", &WorkflowSnapshot::new(Value::Bool(true)))
+                .await
+                .unwrap();
+            kv.set("foo:other", &RedisValue::from_string("keep"))
+                .unwrap();
+            let snapshot_entries = kv.get_by_prefix("").unwrap();
+
+            assert!(cp.session_exists_sync(child));
+            assert!(!cp.session_exists_sync("foo"));
+            assert!(!cp.session_exists("foo").await.unwrap());
+            cp.graph_store.delete("foo", None);
+            cp.release("foo").await.unwrap();
+            assert_eq!(kv.get_by_prefix("").unwrap(), snapshot_entries);
+
+            cp.save("foo", &snap).await.unwrap();
+            assert!(cp.session_exists("foo").await.unwrap());
+            cp.release("foo").await.unwrap();
+            assert_eq!(kv.get_by_prefix("").unwrap(), snapshot_entries);
+
+            cp.save("foo", &snap).await.unwrap();
+            cp.release(child).await.unwrap();
+            assert!(!cp.session_exists_sync(child));
+            assert!(cp.recover("foo").await.unwrap().is_some());
+            assert_eq!(kv.get("foo:other").unwrap().as_str(), Some("keep"));
+        }
+    }
+
+    #[test]
+    fn graph_prefix_delete_stays_within_session_and_namespace() {
+        let cp = cp();
+        let graph = cp.graph_store().unwrap();
+        graph.save("s", "root:step", Value::Bool(true));
+        graph.save("s", "other:step", Value::Bool(false));
+        graph.save("s:delegate:child", "root:step", Value::Bool(false));
+
+        // 不能延伸匹配到末尾字段名 `checkpoint_data_*`。
+        graph.delete("s", Some("root:step:checkpoint_data"));
+        assert_eq!(graph.get("s", "root:step"), Some(Value::Bool(true)));
+
+        graph.delete("s", Some("root"));
+        assert!(graph.get("s", "root:step").is_none());
+        assert_eq!(graph.get("s", "other:step"), Some(Value::Bool(false)));
+        assert_eq!(
+            graph.get("s:delegate:child", "root:step"),
+            Some(Value::Bool(false))
+        );
+    }
+
+    #[tokio::test]
+    async fn release_deletes_large_batches_without_touching_unrelated_keys() {
+        let (cp, kv) = cp_with_kv();
+        for i in 0..1100 {
+            kv.set(&format!("s:other:{i}"), &RedisValue::from_string("other"))
+                .unwrap();
+            kv.set(
+                &format!("s:agent:{i}:agent_state_blobs"),
+                &RedisValue::from_string("owned"),
+            )
+            .unwrap();
+        }
+        assert!(cp.session_exists("s").await.unwrap());
+        cp.release("s").await.unwrap();
+        assert!(!cp.session_exists("s").await.unwrap());
+        assert_eq!(kv.get_by_prefix("s:").unwrap().len(), 1100);
+    }
 
     #[tokio::test]
     async fn release_clears_all_session_keys() {
