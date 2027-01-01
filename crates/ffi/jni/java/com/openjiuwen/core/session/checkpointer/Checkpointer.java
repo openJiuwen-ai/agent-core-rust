@@ -8,20 +8,9 @@ import com.openjiuwen.core.session.BaseSession;
 /**
  * Checkpointer interface — session-state persistence contract.
  *
- * <p>Mirrors agent-core-java's {@code Checkpointer}. <b>STUB</b>: the Rust
- * ReActAgent currently does no checkpointing (it builds a fresh session per
- * invoke/stream). jiuwen_sa_java only calls
- * {@code CheckpointerFactory.setDefaultCheckpointer(new PersistenceCheckpointer(kvStore))}
- * — it never invokes {@code save}/{@code recover} directly (the Rust core
- * would, once wired). These methods are here for API compatibility and are
- * no-ops until a real Rust checkpointer is plumbed through (future tier).
- *
- * <p>The pre/post-agent and interrupt hooks ({@link #preAgentExecute},
- * {@link #postAgentExecute}, {@link #interruptAgentExecute}) are default no-ops
- * so that the delegator skeletons ({@code AgentSessionApi.preRun/postRun},
- * {@code SimpleAgentInteraction.waitUserInputs}) compile and run against any
- * checkpointer. The behavioral backing lands in Phase 3d when the Rust
- * checkpointer is wired through JNI.
+ * <p>本地双工智能体可通过 DuplexReActAgent.withHistoryStore 显式绑定实例专用存储。
+ * save、recover 和 clear 操作同一个作用域键，保存值为 Rust 编码的 JSON 字符串。
+ * 存储须支持多线程调用，不得等待当前会话。pre/post 和 interrupt 默认不执行额外操作。
  */
 public interface Checkpointer {
 

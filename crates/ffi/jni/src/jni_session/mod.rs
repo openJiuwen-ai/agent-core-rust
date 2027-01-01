@@ -489,6 +489,12 @@ fn register_methods(env: &mut JNIEnv) -> jni::errors::Result<()> {
     jvm::initialize(env, &class)?;
     let methods = [
         NativeMethod {
+            name: "historyStore".into(),
+            sig: concat!("(Ljava/lang/String;Lcom/openjiuwen/core/session/checkpointer/Checkpointer;",
+                "Ljava/util/function/BiFunction;)V").into(),
+            fn_ptr: local::history_store as *mut _,
+        },
+        NativeMethod {
             name: "bindNative".into(),
             sig: concat!("(JLjava/lang/String;Ljava/lang/String;[BLjava/lang/String;",
                 "Ljava/util/function/Function;Lcom/openjiuwen/jni/JniSession$Port;)Ljava/lang/String;").into(),

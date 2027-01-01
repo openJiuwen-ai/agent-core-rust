@@ -144,6 +144,8 @@ try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, obser
 
 ### 跨实例恢复历史
 
+也可以在首次开启本地会话前调用 `DuplexReActAgent.withHistoryStore(Checkpointer store, UserText texts)` 单独启用实例存储。`store.save`、`recover` 和 `clear` 按作用域键写入、读取和删除 Rust 双工 v1 JSON 字符串，未命中返回 `null`。纯 Java 内核的历史格式不能直接混用。`UserText.resolve(scope, user)` 可并发提供迟到的转写，只影响模型和匹配器本次读取的用户行。返回 `null` 或空白沿用原文。回调不能阻塞或重入当前会话。外部装配、已开启会话或已关闭的实例调用会抛出 `IllegalStateException`。
+
 在 `ReactRuntimeConfig.builder()` 上调用 `enableSessionCheckpoint(true)`，通过 `isSessionCheckpointEnabled()` 查询。默认关闭，关闭时历史随实例释放，`agent.releaseSession(id)` 仍会调用 `Runner.release(id)`。此开关不改变 AgentCommonSDK 提供的上下文端口。
 
 1. 默认使用进程内存。要跨进程恢复，在 `Runner.start()` 前通过 `RunnerConfig.builder().checkpointerConfig(...)` 指定 `type=persistence`，并在 `conf` 中设置 `db_type=sqlite` 和同一个绝对路径 `db_path`。

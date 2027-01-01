@@ -66,6 +66,56 @@ impl Bindings {
     }
 }
 
+pub(super) extern "system" fn history_store(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: JString,
+    store: JObject,
+    resolver: JObject,
+) {
+    guarded(&mut env, |env| {
+        let id = extract_jstring(env, handle);
+        let agent =
+            crate::duplex_react_agent::get_duplex_react_agent(&id).ok_or("closed duplex agent")?;
+        if store.is_null() {
+            return Err("missing checkpointer".into());
+        }
+        let target = crate::jni_checkpointer::JniKvStoreCheckpointer::for_agent(env, &store)
+            .map_err(|e| e.to_string())?;
+        let texts = retain(env, resolver)?;
+        if let Err(e) = agent.with_history_store(target, move |scope, user| {
+            resolve_user_text(&texts, scope, user)
+        }) {
+            env.throw_new("java/lang/IllegalStateException", e.message())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    });
+}
+
+fn resolve_user_text(texts: &JavaRef, scope: &Scope, user: &Message) -> PortResult<Option<String>> {
+    let scope = serde_json::to_string(scope).map_err(|e| PortError::invalid(e.to_string()))?;
+    let row = serde_json::to_string(user).map_err(|e| PortError::invalid(e.to_string()))?;
+    java(|env, _| {
+        let s = JObject::from(env.new_string(scope)?);
+        let m = JObject::from(env.new_string(row)?);
+        let result = env
+            .call_method(
+                texts.inner.as_obj(),
+                "apply",
+                "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                &[JValue::Object(&s), JValue::Object(&m)],
+            )?
+            .l()?;
+        if result.is_null() {
+            return Ok(None);
+        }
+        let text: String = env.get_string(&JString::from(result))?.into();
+        Ok(Some(text))
+    })
+    .map_err(PortError::invalid)
+}
+
 struct Callback {
     observer: Arc<JavaRef>,
     rejector: Option<Host>,

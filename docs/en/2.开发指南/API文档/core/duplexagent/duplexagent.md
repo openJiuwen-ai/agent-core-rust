@@ -32,6 +32,8 @@ Call `ReactRuntimeConfig::with_session_checkpoint(true)` to enable local duplex 
 - Recovery includes committed text, voice, interruption markers and matched tool results. Committed rejections include the transcript and `<silent/>`. In-flight inference and tools are never restarted. A corrupt record fails session startup. A missing record starts a fresh conversation.
 - To erase history, check the result of `try_release_session(id).await`. It reports blank IDs, ownership conflicts and deletion failures. The existing `release_session` logs errors. Clear a custom store before stopping the instance bound to it.
 
+A local instance can call `DuplexReActAgent::with_history_store(store, texts)` before opening its first session. Supplying a `SharedCheckpointer` enables recovery for this instance and takes precedence over the default store. The call fails after startup or shutdown and for externally bound session ports. The thread-safe, nonblocking `texts` callback takes a scope and a user message. It can supply a late transcript when the model or matcher reads a window. `Ok(None)` and blank text keep the original. An error fails that window read. The projected text leaves the committed checkpoint unchanged.
+
 ## Calling through BaseAgent, Runner and A2A Server
 
 `DuplexReActAgent` implements [`BaseAgent`](../agents/agent.md). `agent_factory()` returns an `agents::AgentFactory`. Each call to the factory yields a fresh `Box<dyn BaseAgent>` backed by the same `SessionEngine`. You can submit another input before the previous turn ends. The engine applies its existing preemption policy.

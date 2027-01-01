@@ -57,7 +57,7 @@ core_profile=cockipt_device
 | react_agent | `ReActAgent` | `invoke` / `stream` | Single-agent ReAct entry |
 | react_agent | `BaseAgent` | `invoke` / `getCard` | Agent base contract (abstract extension point) |
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | Model/tool call interception extension point |
-| duplex_agent | `DuplexReActAgent` | `configure` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
+| duplex_agent | `DuplexReActAgent` | `configure` / `withHistoryStore` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | Local inference and session release |
 | duplex_agent | `SessionApi.ObservedSession` / `JniSession` | `evaluate` / `submit` / `cancel` / `release` | Read-only evaluation, submission, per-input cancellation and release |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | Local multi-agent on device profile and L2 |
 | common (shared base) | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | SysOperation surface retained on all profiles |
@@ -92,6 +92,8 @@ core_profile=cockipt_device
 Use `agent.bind` to attach an observer to each input. Use `session.submit` directly for text and speech. In a formal voice round `AsyncReactLoop` runs audio FC alongside the optional `SessionApi.Matcher` passed as the last argument to `bind`. Rejection commits the transcript and `<silent/>` and discards the losing plan. The Android application owns recording, foreground selection after acceptance, deferred playback, TTS and DVM. The AAR no longer bundles the old text and voice runtimes. See [configuration and events](../duplexagent/session_engine.md).
 
 Only a timely silent match without tools can reject the input. Pass `null` or use the overload without a matcher for model-only behavior. On rejection, close this binding while preserving the session and earlier tasks.
+
+Call `agent.withHistoryStore(store, texts)` before the first session to bind an instance-specific checkpoint store and user transcript reader. See [instance history and recovery](../duplexagent/session_engine.md#restoring-history-across-instances).
 
 ## 4. Related links
 

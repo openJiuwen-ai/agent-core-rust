@@ -144,6 +144,8 @@ Both Android demos use a shared host to select the active input, bind result tem
 
 ### Restoring history across instances
 
+Alternatively, call `DuplexReActAgent.withHistoryStore(Checkpointer store, UserText texts)` before opening a local session to enable per-instance storage. `store.save`, `recover` and `clear` write, read and delete Rust duplex v1 JSON strings by scope. Return `null` on a miss. Keep this format separate from Java kernel history. `UserText.resolve(scope, user)` can provide late transcripts concurrently for user rows in the current model or matcher window. Null or blank values keep the original. The callback must avoid blocking and session reentry. External bindings, active or closed instances throw `IllegalStateException`.
+
 Call `enableSessionCheckpoint(true)` on `ReactRuntimeConfig.builder()` and check `isSessionCheckpointEnabled()` on the resulting configuration. By default, the option is off, history lives with the instance and `agent.releaseSession(id)` also calls `Runner.release(id)`. This option leaves the SDK's custom context port unchanged.
 
 1. Storage defaults to process memory. For restart recovery, configure `RunnerConfig.builder().checkpointerConfig(...)` before `Runner.start()`. Set `type=persistence` with `db_type=sqlite` and the same absolute `db_path` in `conf`.

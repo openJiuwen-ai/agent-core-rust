@@ -32,6 +32,8 @@
 - 恢复已提交的文本、语音、打断标记和已配对的工具结果。正式轮拒识会保存用户输入和 `<silent/>`，在途推理和工具不会重新执行。损坏的检查点导致打开失败，未找到记录则开始新对话。
 - 要删除历史，调用 `try_release_session(id).await` 并检查返回结果。空白 ID、写入权冲突或删除失败返回错误。`release_session` 记录错误日志。使用自定义后端时，应在停止绑定该后端的实例前清除历史。
 
+本地实例也可在第一次打开会话前调用 `DuplexReActAgent::with_history_store(store, texts)`。显式传入 `SharedCheckpointer` 会为当前实例启用历史恢复，优先于会话的默认存储。实例已启动、已停止或使用外部会话端口时返回错误。`texts` 接收作用域和用户消息，可在模型及匹配器读取窗口时补充转写。返回 `Ok(None)` 或空白文本保留原文，返回错误会使本次窗口读取失败。回调需要支持并发且不能阻塞，读取结果不覆盖已提交的检查点。
+
 ## 通过 BaseAgent、Runner 和 A2A Server 调用
 
 `DuplexReActAgent` 实现 [`BaseAgent`](../agents/agent.md)。`agent_factory()` 返回 `agents::AgentFactory`。每次调用工厂都得到一个新的 `Box<dyn BaseAgent>`，各句柄共享原有 `SessionEngine`。同一会话可以在前一轮结束前继续提交输入，抢占时机由引擎策略决定。

@@ -1,6 +1,7 @@
 //! 端侧会话的历史存储。会话邮箱串行发布快照，异步端口只替换整份检查点。
 use super::*;
 use crate::session::session::MessageCheckpoint;
+use crate::store::checkpoint::SharedCheckpointer;
 use tokio::sync::Mutex as AsyncMutex;
 
 mod codec;
@@ -14,12 +15,42 @@ static WRITERS: Mutex<Vec<Weak<Writer>>> = Mutex::new(Vec::new());
 // 与会话默认的持久化确认期限一致。停止或显式释放时也不能无限等待宿主存储。
 const STORAGE_TIMEOUT: Duration = Duration::from_secs(10);
 
+pub(super) type UserText = dyn Fn(&Scope, &Message) -> PortResult<Option<String>> + Send + Sync;
+
+#[derive(Default)]
+struct Settings {
+    started: bool,
+    local: Option<(SharedCheckpointer, Arc<UserText>)>,
+}
+
 #[derive(Default)]
 pub(super) struct Checkpoints {
     sessions: Mutex<HashMap<String, Arc<Writer>>>,
+    settings: Mutex<Settings>,
 }
 
 impl Checkpoints {
+    pub(super) fn configure(
+        &self,
+        store: SharedCheckpointer,
+        texts: Arc<UserText>,
+    ) -> Result<(), BaseError> {
+        let mut settings = lock(&self.settings);
+        if settings.started {
+            return Err(controller_error("duplex history already started"));
+        }
+        settings.local = Some((store, texts));
+        Ok(())
+    }
+
+    pub(super) fn start(&self) {
+        lock(&self.settings).started = true;
+    }
+
+    pub(super) fn enabled(&self, default: bool) -> bool {
+        default || lock(&self.settings).local.is_some()
+    }
+
     /// 会话开始时锁定存储，避免后续轮次更换后端或让另一实例覆盖历史。
     pub(super) fn bind(&self, scope: &Scope, host: &HostSession) -> PortResult<Arc<Writer>> {
         // JSON 数组让含有分隔符的各字段也有唯一的编码，实例 UUID 和代号不参与寻址。
@@ -34,8 +65,19 @@ impl Checkpoints {
             serde_json::to_string(&parts)
                 .map_err(|_| PortError::invalid("invalid duplex checkpoint key"))?
         );
-        let target = MessageCheckpoint::bind(host, key)
-            .ok_or_else(|| PortError::invalid("session checkpointer disabled"))?;
+        let local = {
+            let mut settings = lock(&self.settings);
+            settings.started = true;
+            settings.local.clone()
+        };
+        let (target, texts) = match local {
+            Some((store, texts)) => (MessageCheckpoint::with_store(store, key), Some(texts)),
+            None => (
+                MessageCheckpoint::bind(host, key)
+                    .ok_or_else(|| PortError::invalid("session checkpointer disabled"))?,
+                None,
+            ),
+        };
         let mut sessions = lock(&self.sessions);
         if let Some(existing) = sessions.get(&scope.session_id) {
             if !existing.target.same_target(&target) {
@@ -56,6 +98,7 @@ impl Checkpoints {
         }
         let writer = Arc::new(Writer {
             target,
+            texts,
             closed: AtomicBool::new(false),
             published: Mutex::default(),
             storage: AsyncMutex::default(),
@@ -117,12 +160,26 @@ struct Storage {
 
 pub(super) struct Writer {
     target: MessageCheckpoint,
+    texts: Option<Arc<UserText>>,
     closed: AtomicBool,
     published: Mutex<Published>,
     storage: AsyncMutex<Storage>,
 }
 
 impl Writer {
+    // 迟到的转写只丰富本次读取副本。冻结请求、归档和持久化仍保留原始消息。
+    pub(super) fn resolve_users(&self, scope: &Scope, rows: &mut [Message]) -> PortResult<()> {
+        let Some(texts) = &self.texts else {
+            return Ok(());
+        };
+        for row in rows.iter_mut().filter(|r| r.role == "U") {
+            if let Some(text) = texts(scope, row)?.filter(|s| !s.trim().is_empty()) {
+                row.content = text;
+            }
+        }
+        Ok(())
+    }
+
     async fn clear(&self) -> Result<(), BaseError> {
         let _io = self.storage.lock().await;
         self.target.clear().await?;

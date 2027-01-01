@@ -21,20 +21,49 @@ use jni::JNIEnv;
 use openjiuwen_core::common::exception::{build_error, BaseError, StatusCode};
 use openjiuwen_core::store::checkpoint::{Checkpointer, SessionSnapshot};
 
-/// Checkpointer backed by a Java `BaseKVStore` held via a `GlobalRef`.
-///
-/// Constructed once when the Java host calls `setDefaultCheckpointer(kvStore)`
-/// (see `native_set_default_checkpointer`); installed as the process-global
-/// default so every `Session::new` picks it up.
+/// 进程默认存储调用 BaseKVStore，实例专用存储调用 Checkpointer，快照编码保持一致。
 pub struct JniKvStoreCheckpointer {
-    /// Global reference to the Java `BaseKVStore` instance.
     kvstore_ref: jni::objects::GlobalRef,
+    save_method: &'static str,
+    recover_method: &'static str,
+    clear_method: &'static str,
 }
 
 impl JniKvStoreCheckpointer {
     /// 持有宿主存储的全局引用，直到检查点后端释放。
     pub fn new(kvstore_ref: jni::objects::GlobalRef) -> Self {
-        Self { kvstore_ref }
+        Self {
+            kvstore_ref,
+            save_method: "set",
+            recover_method: "get",
+            clear_method: "delete",
+        }
+    }
+
+    /// 相同的 Java 对象必须共享 Rust 存储身份，避免两个实例同时覆盖同一会话。
+    /// 仅弱引用参与去重，不改变进程默认存储，也不延长宿主对象的生命周期。
+    #[cfg(any(feature = "cockipt_device", feature = "l2", feature = "full"))]
+    pub(crate) fn for_agent(
+        env: &mut JNIEnv,
+        store: &jni::objects::JObject,
+    ) -> jni::errors::Result<std::sync::Arc<Self>> {
+        use std::sync::{Arc, Mutex, Weak};
+        static STORES: Mutex<Vec<Weak<JniKvStoreCheckpointer>>> = Mutex::new(Vec::new());
+        let mut stores = STORES.lock().unwrap_or_else(|e| e.into_inner());
+        stores.retain(|item| item.strong_count() != 0);
+        for other in stores.iter().filter_map(Weak::upgrade) {
+            if env.is_same_object(other.kvstore_ref.as_obj(), store)? {
+                return Ok(other);
+            }
+        }
+        let adapter = Arc::new(Self {
+            kvstore_ref: env.new_global_ref(store)?,
+            save_method: "save",
+            recover_method: "recover",
+            clear_method: "clear",
+        });
+        stores.push(Arc::downgrade(&adapter));
+        Ok(adapter)
     }
 }
 
@@ -84,11 +113,10 @@ impl Checkpointer for JniKvStoreCheckpointer {
             let j_val = env.new_string(&value_json).map_err(|e| {
                 build_error(StatusCode::SessionError, format!("new_string val: {e}"))
             })?;
-            // BaseKVStore.set(String key, Object value) — pass the JSON string
-            // as the Object arg (String is an Object).
+            // 两种 Java 端口都以字符串保存同一份 JSON 快照。
             env.call_method(
                 self.kvstore_ref.as_obj(),
-                "set",
+                self.save_method,
                 "(Ljava/lang/String;Ljava/lang/Object;)V",
                 &[JValue::Object(&j_key.into()), JValue::Object(&j_val.into())],
             )
@@ -108,25 +136,31 @@ impl Checkpointer for JniKvStoreCheckpointer {
             let j_key = env.new_string(&key).map_err(|e| {
                 build_error(StatusCode::SessionError, format!("new_string key: {e}"))
             })?;
-            // BaseKVStore.get(String key) → Object (the stored String, or null)
+            // null 代表尚无检查点。
             let result = env
                 .call_method(
                     self.kvstore_ref.as_obj(),
-                    "get",
+                    self.recover_method,
                     "(Ljava/lang/String;)Ljava/lang/Object;",
                     &[JValue::Object(&j_key.into())],
                 )
                 .map_err(|e| build_error(StatusCode::SessionError, format!("kvstore.get: {e}")))?;
 
-            let obj = match result.l() {
-                Ok(o) => o,
-                Err(_) => return Ok(None),
-            };
+            let obj = result.l().map_err(|e| {
+                build_error(StatusCode::SessionError, format!("checkpoint result: {e}"))
+            })?;
             // null → no prior snapshot
             if obj.is_null() {
                 return Ok(None);
             }
-            // The stored value is a String (we stored a JSON string). Cast & read.
+            if !env.is_instance_of(&obj, "java/lang/String").map_err(|e| {
+                build_error(StatusCode::SessionError, format!("checkpoint type: {e}"))
+            })? {
+                return Err(build_error(
+                    StatusCode::SessionError,
+                    "checkpoint must be a JSON string",
+                ));
+            }
             let jstr: JString = obj.into();
             let s: String = env
                 .get_string(&jstr)
@@ -166,10 +200,9 @@ impl Checkpointer for JniKvStoreCheckpointer {
             let j_key = env.new_string(&key).map_err(|e| {
                 build_error(StatusCode::SessionError, format!("new_string key: {e}"))
             })?;
-            // BaseKVStore.delete(String key)
             env.call_method(
                 self.kvstore_ref.as_obj(),
-                "delete",
+                self.clear_method,
                 "(Ljava/lang/String;)V",
                 &[JValue::Object(&j_key.into())],
             )

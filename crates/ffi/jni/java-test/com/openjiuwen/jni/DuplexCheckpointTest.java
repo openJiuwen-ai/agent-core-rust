@@ -8,6 +8,7 @@ import com.openjiuwen.core.duplexagent.DuplexReActAgent;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.foundation.llm.schema.ModelClientConfig;
 import com.openjiuwen.core.runner.Runner;
+import com.openjiuwen.core.session.checkpointer.Checkpointer;
 import com.openjiuwen.core.runner.RunnerConfig;
 import com.openjiuwen.core.singleagent.agents.ReActAgentConfig;
 import com.openjiuwen.core.singleagent.schema.AgentCard;
@@ -66,6 +67,40 @@ class DuplexCheckpointTest {
         assertNotNull(request);
         assertEquals(List.of(expected), JSON.readTree(request).path("messages").findValuesAsText("content"));
         assertTrue(requests.isEmpty());
+    }
+
+    private static final class InstanceStore implements Checkpointer {
+        final Map<String,Object> rows = new ConcurrentHashMap<>();
+        @Override public void save(String key, Object state) { rows.put(key, state); }
+        @Override public Object recover(String key) { return rows.get(key); }
+        @Override public void clear(String key) { rows.remove(key); }
+    }
+
+    @Test
+    void instanceStoreResolvesLateTextWithoutChangingPersistedRows() throws Exception {
+        register();
+        var store = new InstanceStore();
+        DuplexReActAgent.UserText late = (scope, user) -> {
+            assertEquals(SESSION, scope.sessionId());
+            assertEquals("U", user.role());
+            return "原文".equals(user.content()) ? "迟到转写" : " ";
+        };
+        try (var first = create(false).forSessions(50, 0).withHistoryStore(store, late);
+             var other = create(false).withHistoryStore(store, late)) {
+            turn(first, "原文", "指令", "迟到转写");
+            assertThrows(IllegalStateException.class, () -> first.withHistoryStore(store, late));
+            assertThrows(IllegalStateException.class, () -> other.releaseSession(SESSION));
+        }
+        assertEquals(1, store.rows.size());
+        assertFalse(store.rows.values().iterator().next().toString().contains("迟到转写"));
+        try (var isolated = create(false).withHistoryStore(new InstanceStore(), late)) {
+            turn(isolated, "独立", "指令", "独立");
+        }
+        try (var second = create(false).withHistoryStore(store, (scope, user) -> null)) {
+            turn(second, "下一轮", "指令", "原文", "收到", "下一轮");
+            second.releaseSession(SESSION);
+            assertTrue(store.rows.isEmpty());
+        }
     }
 
     private void verifyMemoryStore() throws Exception {
