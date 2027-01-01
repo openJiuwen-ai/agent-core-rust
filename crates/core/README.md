@@ -5,7 +5,7 @@ openJiuwen Core 的 Rust 实现 —— 面向大语言模型应用与 Agent 的*
 
 - **ReAct Agent、Duplex Agent、Workflow、Multi-Agent** 的运行时与编排；
 - **模型客户端**（OpenAI 兼容接口及多家 provider）、消息与流式输出处理；
-- **工具与 MCP**：函数工具、REST/OpenAPI 适配、Model Context Protocol 客户端；
+- **工具与 MCP**：函数工具与 Model Context Protocol 客户端；
 - **A2A（Agent2Agent）** 客户端、服务端与流式事件映射；
 - **会话 / 上下文 / 检查点**：消息历史、上下文压缩、内存与 SQLite 持久化；
 - **并行图执行**（Pregel）与分布式 Runner。
@@ -23,7 +23,7 @@ serde_json = "1"
 
 ```toml
 [dependencies]
-openjiuwen-core = { git = "https://gitcode.com/hupii/jiuwen-core", branch = "main" }
+openjiuwen-core = { git = "https://gitcode.com/openJiuwen/agent-core-rust", branch = "main" }
 ```
 
 在同一 workspace 中，如果依赖方的 `Cargo.toml` 位于 `crates/<consumer>/`，可用路径依赖：
@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## 模块组织
 
 公开面按层划分，自上而下为：`runner`（执行入口）、`agents`（Agent 门面）、
-`duplexagent` / `multi_agent` / `workflow`、`controller` / `graph` / `operator`、
+`duplexagent` / `multi_agent` / `workflow`、`controller` / `graph`、
 `session` / `context` / `memory`、`tools` / `models` / `store` /
 `sys_operation` / `plugin`，以及 `common`。模块树具有强制的单向依赖规则，
 由 `tests/arch_*.rs` 中的分层门禁守护（`cargo test` 即跑）。
@@ -133,6 +133,7 @@ cargo build -p openjiuwen-core --locked --release --no-default-features --featur
 | `openjiuwen-jni` | JNI 绑定，产出 Java 原生库 `jiuwenrust_jni` |
 | `openjiuwen-memory-jni` | 长期记忆专用 JNI 绑定 |
 | `openjiuwen-napi` | NAPI 绑定，产出 HarmonyOS/ArkTS 原生模块 |
+| `openjiuwen-py` | PyO3 绑定，产出 Python 包 `openjiuwen_py` |
 
 这些绑定 crate 各自独立发布，**不是**本 crate 的依赖。
 
@@ -142,7 +143,7 @@ cargo build -p openjiuwen-core --locked --release --no-default-features --featur
 cargo test -p openjiuwen-core
 ```
 
-除常规用例，还会执行五个分层架构门禁（`tests/arch_*.rs`），校验模块依赖方向。
+除常规用例，还会执行七个分层架构门禁（`tests/arch_*.rs`），校验模块依赖方向。
 
 ## 许可证
 
