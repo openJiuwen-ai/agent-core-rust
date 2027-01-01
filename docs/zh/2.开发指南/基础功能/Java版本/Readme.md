@@ -14,7 +14,7 @@ Java 门面位于 `com.openjiuwen.core.*` 包中。模型请求、流式合并�
 <dependency>
     <groupId>com.openjiuwen</groupId>
     <artifactId>agent-core-rust</artifactId>
-    <version>0.1.12</version>
+    <version>0.1.16</version>
 </dependency>
 ```
 

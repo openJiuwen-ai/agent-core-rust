@@ -4,7 +4,7 @@ English | [简体中文](README.zh.md)
 
 ## Overview
 
-`openjiuwen-rust` is the Rust implementation of openJiuwen Core, providing a high-performance, embeddable runtime for large language model applications and agents. Built on a Rust core, the project also ships Java (JNI) and HarmonyOS (NAPI) bindings so the same agent, workflow, and tool capabilities can be reused across languages and deployment environments.
+`openjiuwen-rust` is the Rust implementation of openJiuwen Core, providing a high-performance, embeddable runtime for large language model applications and agents. Built on a Rust core, the project also ships Java (JNI), HarmonyOS (NAPI), and Python (PyO3) bindings so the same agent, workflow, and tool capabilities can be reused across languages and deployment environments.
 
 Core capabilities:
 
@@ -14,14 +14,14 @@ Core capabilities:
 - A2A (Agent2Agent) client, server, and streaming event handling;
 - Sessions, context, checkpoints, and streaming output;
 - Asynchronous execution, parallel graph execution, and distributed Runner capabilities;
-- Native extension interfaces for Java and HarmonyOS applications.
+- Native extension interfaces for Java, HarmonyOS, and Python applications.
 
 ## Why a Rust core
 
 - **High-performance async runtime**: built on Tokio and Rust async, suited to high-concurrency I/O, streaming responses, and long-lived agents.
-- **Cross-language reuse**: core logic is implemented once and exposed to Java and HarmonyOS applications through JNI and NAPI.
+- **Cross-language reuse**: core logic is implemented once and exposed to Java, HarmonyOS, and Python applications through JNI, NAPI, and PyO3.
 - **Complete protocol coverage**: built-in MCP and A2A integration for connecting remote tools, agent services, and streaming tasks.
-- **Embeddable and extensible**: the core crate works directly as a Rust dependency, or compiles into a Java native library or HarmonyOS native module.
+- **Embeddable and extensible**: the core crate works directly as a Rust dependency, or compiles into a Java native library, HarmonyOS native module, or Python extension.
 - **Controllable logging and build features**: supports the `max_level_off`, `max_level_error`, `max_level_warn`, `max_level_info`, `max_level_debug`, and `max_level_trace` compile features.
 
 ## Repository layout
@@ -37,6 +37,7 @@ Core capabilities:
 │       ├── jni/               # Java/JNI (Cargo package openjiuwen-jni)
 │       ├── jni-memory/        # Memory-only Java/JNI package
 │       ├── napi/              # HarmonyOS NAPI (Cargo package openjiuwen-napi)
+│       └── py/                # Python/PyO3 (Cargo package openjiuwen-py)
 ├── plugins/                   # External dynamic plugin crates
 ├── tests/core_test/           # Core contract/component tests
 ├── docs/                      # Design, data structure, and integration documentation
@@ -55,7 +56,7 @@ Core capabilities:
 
 ```bash
 git clone <repository-url>
-cd jiuwen-rust
+cd agent-core-rust
 cargo check --workspace
 cargo build --workspace
 ```
@@ -192,7 +193,7 @@ Add the dependency to your Java project's `pom.xml`:
 <dependency>
     <groupId>com.openjiuwen</groupId>
     <artifactId>agent-core-rust</artifactId>
-    <version>0.1.12</version>
+    <version>0.1.16</version>
 </dependency>
 ```
 
@@ -289,7 +290,7 @@ ReActAgent output >>> The output depends on the model you configure.
 
 ### Models and tools
 
-`models` provides model clients and request configuration, supporting OpenAI-compatible endpoints and multiple providers. `tools` provides tool adapters such as function tools, MCP, and REST/OpenAPI.
+`models` provides model clients and request configuration, supporting OpenAI-compatible endpoints and multiple providers. `tools` provides function tools and an MCP client; `workflow` provides HTTP request components.
 
 ### Sessions, context, and persistence
 
@@ -297,12 +298,13 @@ ReActAgent output >>> The output depends on the model you configure.
 
 ### A2A and distributed execution
 
-`extension::a2a` provides the A2A client, server, event conversion, and streaming mapping; `runner` provides the Runner, remote clients, message queues, and distributed execution interfaces.
+`a2a` provides the A2A client, server, event conversion, and streaming mapping; `runner` provides the Runner, remote clients, message queues, and distributed execution interfaces.
 
-### Java and HarmonyOS bindings
+### Java, HarmonyOS, and Python bindings
 
 - `openjiuwen-jni`: exposes the Rust core through JNI and packages the `com.openjiuwen` Java API together with the native library.
 - `openjiuwen-napi`: exposes the Rust core as a HarmonyOS/ArkTS native module.
+- `openjiuwen-py`: exposes the Rust core as the `openjiuwen_py` Python package through PyO3.
 
 ## Testing and checks
 
