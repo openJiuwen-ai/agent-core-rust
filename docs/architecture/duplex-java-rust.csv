@@ -21,6 +21,7 @@ openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/s
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/DelegationState.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/delegation_state.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/Effect.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/effect.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/EffectExecutor.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/effect_executor.rs
+openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/HookDispatch.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/hook_dispatch.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/LoopEvent.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/loop_event.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/MergeWindow.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/merge_window.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/OutputBuffer.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/output_buffer.rs
@@ -37,6 +38,7 @@ openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/s
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/SessionMailbox.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/session_mailbox.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/SessionState.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/session_state.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/Settlement.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/settlement.rs
+openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/ToolDispatch.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/tool_dispatch.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/ToolGroup.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/tool_group.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/ToolPolicy.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/tool_policy.rs
 openjiuwen_extension/duplex/core/src/main/java/com/openjiuwen/core/duplexagent/sessionloop/ToolTransitions.java,crates/core/src/duplex_agent/duplex/core/duplexagent/sessionloop/tool_transitions.rs

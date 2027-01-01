@@ -42,6 +42,11 @@ var next = session.submit(u2);
 
 `Definition.configJson` 中的 `historyLoadTimeoutMs` 默认 2000 毫秒。若允许必选匹配器自身超时后继续，可配置 `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`，并将 `guard` 注册到 PRE 阶段。显式拒绝和回调异常仍阻止执行。详见 [Rust 会话契约](../../core/duplexagent/duplexagent.md)。
 
+### 阶段端口
+
+- 实现 `SessionApi.StageHookProvider` 或 `StageToolProvider` 即可为已有钩子或工具执行器提供阶段接口。每个端口实例只绑定一次，同阶段不会再调用旧接口。`HookContext` 携带作用域、代次、有效期和负载。`metadataKeys()` 仅允许可编辑的业务键，`rail.request.*` 默认透传。
+- `StageTools.afterToolCall` 按投影暂存有序副作用。`confirm` 只应用本次确认的投影，`revoke` 撤销授权，`releaseGroup` 在工具组退役时释放临时绑定。
+
 ## 会话与回执
 
 1. 以 `SA` 或 `DA` 角色调用 `DuplexReActAgent.forSessions`。`DA` 必须注册回复端口。配置和匹配器名称在启动时校验。定义变更通过 `DuplexReActAgent.reloadDefinition` 发布。

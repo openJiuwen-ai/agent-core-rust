@@ -37,6 +37,7 @@ pub(super) struct AsyncReactLoop {
     await_follow_ups: bool,
     now: Time,
     seq: u64,
+    next_projection: u64,
 }
 
 impl AsyncReactLoop {
@@ -54,6 +55,7 @@ impl AsyncReactLoop {
             await_follow_ups,
             now: 0,
             seq: 0,
+            next_projection: 0,
         }
     }
 
@@ -168,7 +170,7 @@ impl AsyncReactLoop {
         let cancelled = applied || !members.is_empty();
         for member in members {
             self.close_answer(&member);
-            self.cancel_call(&member, reason, None);
+            self.cancel_tool(&member, reason);
         }
         if let Some(receipt) = self
             .state
@@ -218,7 +220,11 @@ impl AsyncReactLoop {
                     output_target: state.identity.scope.session_id.clone(),
                     segment_seq: 0,
                     history: state.snapshot.history.clone(),
-                    environment: Attributes::from([("inputId".into(), input.input_id.clone())]),
+                    environment: {
+                        let mut env = input.attributes;
+                        env.insert("inputId".into(), input.input_id.clone());
+                        env
+                    },
                 };
                 let frozen = Frozen {
                     view,
@@ -629,6 +635,9 @@ impl AsyncReactLoop {
         self.state.deadlines.remove(Kind::Protect, "protect");
         self.state.deadlines.remove(Kind::Round, "active");
         r.authority.revoked.cancel();
+        if r.phase == Phase::Finalizing && !self.state.commits.contains_key(&r.commit) {
+            self.effects.push(Effect::ReleaseGroup(r.commit.clone()));
+        }
         r.phase = Phase::Ended;
     }
 
@@ -932,6 +941,7 @@ impl AsyncReactLoop {
                 strategy,
                 from_matcher: group.from_matcher,
                 plan_source: group.source.clone(),
+                attributes: group.input_attributes.clone(),
             });
             let permit = c.permit.unwrap();
             let task = ExecutionTask {
@@ -946,7 +956,7 @@ impl AsyncReactLoop {
             let permit = self.state.reserve(Resource::Tool);
             let c = &mut self.state.calls[&id];
             if c.phase == CallPhase::Backoff {
-                c.reset_attempt();
+                c.reset_attempt(&mut self.effects);
             }
             self.state.deadlines.remove(Kind::B2, &id);
             c.phase = CallPhase::WaitCapacity;

@@ -18,7 +18,7 @@
 
 以上名称对应原生 Rust。Java/JNI 的类名和生命周期约定见 [Java/JNI API](<OpenJiuwen Rust API (JNI) 文档.md>)，不能直接按 Rust 类型改名。
 
-`openjiuwen_core::duplexagent` 公开本地和 SDK 会话入口。`crates/core/src/duplex_agent/duplex/` 下的 `agent/` 组装端口，`voice/` 提供音频能力，`host/` 处理端侧策略。[主源码清单](../../../architecture/duplex-java-rust.csv)包含 157 对文件，[宿主清单](../../../architecture/duplex-java-host-rust.csv)标明 Java 复用与 JNI 接口。见[双工接入说明](core/duplexagent/duplexagent.md)。
+`openjiuwen_core::duplexagent` 公开本地和 SDK 会话入口。`crates/core/src/duplex_agent/duplex/` 下的 `agent/` 组装端口，`voice/` 提供音频能力，`host/` 处理端侧策略。[主源码清单](../../../architecture/duplex-java-rust.csv)包含 159 对文件，[宿主清单](../../../architecture/duplex-java-host-rust.csv)标明 Java 复用与 JNI 接口。见[双工接入说明](core/duplexagent/duplexagent.md)。
 
 依赖配置、Rustdoc 校验命令和 feature 条件见 [core 总览](core.README.md#使用前提)。
 

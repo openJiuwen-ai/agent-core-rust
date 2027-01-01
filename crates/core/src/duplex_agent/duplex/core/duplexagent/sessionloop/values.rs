@@ -182,6 +182,7 @@ pub(super) struct Invocation {
     pub(super) strategy: Strategy,
     pub(super) from_matcher: bool,
     pub(super) plan_source: String,
+    pub(super) attributes: Attributes,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Serialize)]

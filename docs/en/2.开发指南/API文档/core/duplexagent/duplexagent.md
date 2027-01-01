@@ -103,6 +103,12 @@ Configure the following options in `Definition.config_json`.
 - `historyLoadTimeoutMs` bounds the initial history load for each session generation independently. It accepts positive integers and defaults to 2000 ms, replacing a fixed 30000 ms limit. Increase it explicitly for slow stores. A timeout fails the open operation. The caller can open a new generation.
 - `passOnMatcherTimeout` defaults to an empty array. Each name must be unique, belong to `requiredMatchers` and be absent from `stopOnError`. Only a timeout of a listed matcher counts as a miss while the round still has time left. Explicit denial, callback errors and round expiry still block execution.
 
+### Stage callbacks
+
+- `Hooks::stage_hooks` and `Tools::stage_tools` can supply `StageHooks` and `StageTools`. The engine resolves each port instance once during assembly. Aliases of the same tool executor share a binding. The existing callbacks remain the default. A stage runs only once when a provider opts in.
+- `HookContext` carries the scope, generation, liveness and stage payload. Metadata includes `rail.request.*` and editable keys explicitly allowed by `Hooks::metadata_keys`. Reserved keys fail assembly. Buffer side effects by projection ID until confirmation. Revocation discards only that projection. `release_group` clears temporary bindings when a tool group retires.
+- `Agent::reload_definition` rejects changes to the agent ID or switches between SA and DA. Duplicate input IDs within a generation reuse the original receipt. After completion the engine retains only the receipt until release. Positive input budgets round down to whole milliseconds with a minimum of 1 ms.
+
 ## Local example
 
 Create an example project one level below the repository root. Use the following `Cargo.toml`, save the Rust code to `src/main.rs` and run `cargo run` in that project. This uses an in-memory context and a local model. It prints `OK` once.

@@ -557,6 +557,165 @@ class SessionEngineTest {
         }
     }
 
+    private static final class Staged extends Harness
+            implements StageHookProvider, StageHooks, Tools, StageToolProvider, StageTools {
+        final AtomicInteger binds = new AtomicInteger();
+        final AtomicInteger hooks = new AtomicInteger();
+        final AtomicInteger tools = new AtomicInteger();
+        final BlockingQueue<HookContext<?>> calls = new LinkedBlockingQueue<>();
+        final CompletableFuture<HookContext<ToolEnd>> projected = new CompletableFuture<>();
+        final CompletableFuture<HookContext<ToolConfirm>> confirmed = new CompletableFuture<>();
+        final CompletableFuture<ToolRevocation> revoked = new CompletableFuture<>();
+        final BlockingQueue<String> retired = new LinkedBlockingQueue<>();
+        final CompletableFuture<Report> delayed = new CompletableFuture<>();
+        final boolean hold;
+        Staged(boolean hold) { this.hold = hold; }
+
+        @Override public void bind(Chains chains) { binds.incrementAndGet(); }
+        @Override public Set<String> metadataKeys() { return Set.of("business"); }
+        @Override public StageHooks stageHooks() {
+            assertEquals(1, binds.get());
+            hooks.incrementAndGet();
+            return this;
+        }
+        @Override public StageTools stageTools() {
+            assertEquals(1, binds.get());
+            tools.incrementAndGet();
+            return this;
+        }
+
+        private <P> P record(HookContext<P> context) {
+            calls.add(context);
+            return context.payload();
+        }
+
+        @Override public CompletionStage<Input> beforeInvoke(HookContext<Input> context) {
+            var original = record(context);
+            var attributes = new LinkedHashMap<>(original.attributes());
+            attributes.put("rail.request.updated", "true");
+            return completedStage(new Input(original.inputId(), original.text(), original.replyTo(),
+                    original.remaining(), attributes));
+        }
+        @Override public CompletionStage<Void> afterInvoke(HookContext<InvokeEnd> context) {
+            record(context);
+            return completedStage(null);
+        }
+        @Override public CompletionStage<View> beforeRound(HookContext<RoundStart> context) {
+            return completedStage(record(context).view());
+        }
+        @Override public CompletionStage<RoundInput> beforeModelCall(HookContext<RoundInput> context) {
+            return completedStage(record(context));
+        }
+        @Override public CompletionStage<Answer> afterModelCall(HookContext<ModelEnd> context) {
+            return completedStage(record(context).answer());
+        }
+        @Override public CompletionStage<Answer> afterRound(HookContext<RoundEnd> context) {
+            return completedStage(record(context).answer());
+        }
+        @Override public CompletionStage<Void> onModelException(HookContext<ModelFaultInfo> context) {
+            record(context);
+            return completedStage(null);
+        }
+        @Override public CompletionStage<Answer> failure(HookContext<FallbackInfo> context) {
+            return CompletableFuture.failedStage(new IllegalStateException(record(context).reason()));
+        }
+        @Override public CompletionStage<Map<String, Policy>> refresh(String tenant, String source) {
+            return completedStage(Map.of("lookup", new Policy("SHORT", false, false, false, true, 0)));
+        }
+        @Override public CompletionStage<Call> beforeToolCall(Execution execution) {
+            throw new AssertionError("legacy hook");
+        }
+        @Override public CompletionStage<Call> beforeToolCall(HookContext<ToolStart> ctx) {
+            return completedStage(record(ctx).execution().call());
+        }
+        @Override public Handle execute(Execution execution, BoundCall bound) {
+            bound.report(report(ReportKind.COMPLETED, "delivery", true));
+            return handle(reason -> {}, completedStage(applied("tool", 0)));
+        }
+        @Override public CompletionStage<Report> afterToolCall(HookContext<ToolEnd> ctx) {
+            var end = record(ctx);
+            end.effects().accept(Map.of("z", "first"));
+            end.effects().accept(Map.of("a", "second"));
+            projected.complete(ctx);
+            return hold ? delayed : completedStage(end.fact());
+        }
+        @Override public CompletionStage<Void> onToolException(HookContext<ToolFaultInfo> context) {
+            record(context);
+            return completedStage(null);
+        }
+        @Override public void confirm(HookContext<ToolConfirm> ctx) {
+            record(ctx);
+            if (ctx.live().getAsBoolean() && projected.join().live().getAsBoolean()) confirmed.complete(ctx);
+        }
+        @Override public void releaseGroup(String groupId) { retired.add(groupId); }
+        @Override public void revoke(ToolRevocation value) { revoked.complete(value); }
+
+        Agent startStaged() {
+            return start((round, sink) -> {
+                boolean user = "U".equals(round.view().source());
+                var plan = user ? List.of(new Call("c", "lookup", "{}")) : List.<Call>of();
+                sink.accept(new Frame(1, "", user, Optional.of(new Answer(user ? "" : "done", plan, user))));
+                return handle(reason -> {}, completedStage(applied("model", 0)));
+            }, Map.of("tools", this, "alias", this), Optional.empty());
+        }
+    }
+
+    @Test void stagedCallbacksUseOnlyFrozenMetadataAndConfirmInRegistrationOrder() throws Exception {
+        var test = new Staged(false);
+        var agent = test.startStaged();
+        try {
+            assertEquals("APPLIED", await(agent.refreshCapabilities("tenant", "tools")).status());
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            var input = new Input("first", "query", Optional.empty(), Duration.ofSeconds(5),
+                    Map.of("business", "yes", "rail.request.tag", "one", "sdk.secret", "hidden", "other", "hidden"));
+            assertEquals("COMMITTED", await(session.submit(input).completed()).status());
+            var end = await(test.projected);
+            var confirmation = await(test.confirmed);
+            assertEquals(end.payload().projectionId(), confirmation.payload().projectionId());
+            assertEquals(List.of("z", "a"), List.copyOf(confirmation.payload().effects().keySet()));
+            assertEquals(end.payload().execution().groupId(), test.retired.poll(4, TimeUnit.SECONDS));
+            assertTrue(test.retired.isEmpty());
+            assertFalse(test.revoked.isDone());
+            assertEquals(1, test.hooks.get());
+            assertEquals(1, test.tools.get());
+            assertTrue(test.answers.isEmpty());
+            var first = test.calls.remove();
+            assertInstanceOf(Input.class, first.payload());
+            assertFalse(first.live().getAsBoolean());
+            assertEquals(Map.of("business", "yes", "rail.request.tag", "one"), first.metadata());
+            var expected = Map.of("business", "yes", "rail.request.tag", "one", "rail.request.updated", "true");
+            for (var ctx : test.calls) {
+                assertEquals(expected, ctx.metadata(), ctx.payload().getClass().getSimpleName());
+                assertEquals(SCOPE, ctx.scope());
+                assertEquals(first.generation(), ctx.generation());
+            }
+            assertThrows(UnsupportedOperationException.class, () -> confirmation.metadata().clear());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
+    @Test void cancellationRevokesOnlyThePendingJavaProjection() throws Exception {
+        var test = new Staged(true);
+        var agent = test.startStaged();
+        try {
+            await(agent.refreshCapabilities("tenant", "tools"));
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            await(session.submit(input("first")).completed());
+            var projection = await(test.projected);
+            assertTrue(projection.live().getAsBoolean());
+            await(session.cancel(new Target("CALL", "c"), "cancel"));
+            var revocation = await(test.revoked);
+            assertEquals(projection.payload().projectionId(), revocation.projectionId());
+            assertFalse(projection.live().getAsBoolean());
+            test.delayed.complete(projection.payload().fact());
+            await(session.release("done"));
+            assertFalse(test.confirmed.isDone());
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
     private static Report report(ReportKind kind, String id, boolean answerable) {
         return new Report(kind, id, 1, "{}", Optional.empty(), Optional.empty(), Optional.empty(),
                 SendEvidence.SENT, answerable, false);

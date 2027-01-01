@@ -16,7 +16,14 @@ pub(super) enum Stage {
     Fallback,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ProjectionStage {
+    Projecting,
+    Confirming,
+}
+
 pub(super) struct Projected {
+    pub(super) stage: ProjectionStage,
     pub(super) task: Arc<Projection>,
     pub(super) result: Option<Report>,
     pub(super) actions: IndexMap<String, String>,

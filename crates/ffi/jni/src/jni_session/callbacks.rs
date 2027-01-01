@@ -112,6 +112,11 @@ impl Drop for Pending {
 
 impl Pending {
     #[cfg(any(feature = "l2", feature = "full"))]
+    pub(super) fn id(&self) -> i64 {
+        self.id
+    }
+
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn active(&self) -> bool {
         get::<Ticket>(self.id).is_ok_and(|ticket| ticket.live.as_ref().is_some_and(Live::active))
     }

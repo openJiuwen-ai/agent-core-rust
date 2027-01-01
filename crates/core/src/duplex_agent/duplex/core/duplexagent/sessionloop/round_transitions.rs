@@ -35,10 +35,7 @@ impl AsyncReactLoop {
                 self.end_waiting(&old, "CANCELLED", "PREEMPTED");
             }
         }
-        let deadline = after(
-            self.now,
-            input.remaining.as_millis().clamp(1, u64::MAX as u128) as u64,
-        );
+        let deadline = after(self.now, input.remaining_ms());
         let arrival = ReceivedInput {
             event: input,
             seq: self.seq,
@@ -786,7 +783,7 @@ impl AsyncReactLoop {
             .deadline
             .min(after(self.now, self.state.config.after_ms));
         self.effects
-            .push(Effect::Fallback(r.frozen(), reason.into()));
+            .push(Effect::Fallback(r.frozen(), reason.into(), r.begin()));
     }
 
     pub(super) fn revoke(&mut self, r: &mut RoundState) {

@@ -42,6 +42,11 @@ Seven-argument `SessionApi.Bindings` defaults to `ReceiptBoundary.COMMIT`. U2 ma
 
 In `Definition.configJson`, `historyLoadTimeoutMs` defaults to 2000 ms. To continue when a required matcher times out, register it in PRE and set, for example, `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`. Explicit denial and callback errors still block execution. See the [Rust session contract](../../core/duplexagent/duplexagent.md).
 
+### Stage ports
+
+- Implement `SessionApi.StageHookProvider` or `StageToolProvider` on an existing hook or tool executor. Each instance binds once. The engine dispatches a stage only once. `HookContext` carries scope, generation, liveness and payload. `metadataKeys()` accepts only editable business keys. `rail.request.*` is included by default.
+- `StageTools.afterToolCall` buffers ordered side effects per projection. `confirm` applies only the approved projection, `revoke` withdraws its grant, and `releaseGroup` frees temporary bindings on group retirement.
+
 ## Sessions and receipts
 
 1. Call `DuplexReActAgent.forSessions` with the `SA` or `DA` role. A `DA` requires a replies port. Startup validates configuration and matcher names. Publish changes with `DuplexReActAgent.reloadDefinition`.

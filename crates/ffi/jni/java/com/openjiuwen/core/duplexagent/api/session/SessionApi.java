@@ -414,6 +414,69 @@ public final class SessionApi {
                 BiFunction<R,T,CompletionStage<P>> invoke, Merge<R,T,P> merge, Predicate<T> stop);
     }
 
+    /** 只读阶段上下文。提交外部副作用前必须复查 live。 */
+    public record HookContext<P>(
+            Scope scope, long generation, Map<String,String> metadata,
+            BooleanSupplier live, P payload) {
+        public HookContext {
+            Objects.requireNonNull(scope);
+            metadata = Map.copyOf(metadata);
+            Objects.requireNonNull(live);
+            Objects.requireNonNull(payload);
+        }
+    }
+
+    public record InvokeEnd(Input input, Receipt terminal) {}
+    public record RoundStart(View view, Duration budget) {}
+    public record ModelEnd(RoundInput input, Answer answer, String prefix) {}
+    public record RoundEnd(RoundInput input, Answer answer, String completion,
+                           String prefix, String winner, String commit, long revision) {}
+    public record ModelFaultInfo(RoundInput input, int attempt, String reason) {}
+    public record FallbackInfo(View view, List<Message> input, String reason) {
+        public FallbackInfo { input = List.copyOf(input); }
+    }
+    public interface StageHooks {
+        CompletionStage<Input> beforeInvoke(HookContext<Input> ctx);
+        CompletionStage<Void> afterInvoke(HookContext<InvokeEnd> ctx);
+        CompletionStage<View> beforeRound(HookContext<RoundStart> ctx);
+        CompletionStage<RoundInput> beforeModelCall(HookContext<RoundInput> ctx);
+        CompletionStage<Answer> afterModelCall(HookContext<ModelEnd> ctx);
+        CompletionStage<Answer> afterRound(HookContext<RoundEnd> ctx);
+        CompletionStage<Void> onModelException(HookContext<ModelFaultInfo> ctx);
+        CompletionStage<Answer> failure(HookContext<FallbackInfo> ctx);
+    }
+    /** 在 Hooks.bind 后解析一次。选用后该阶段不再回调旧接口。 */
+    public interface StageHookProvider {
+        StageHooks stageHooks();
+        /** 宿主显式允许透传的业务属性，不能使用系统保留键。 */
+        default Set<String> metadataKeys() { return Set.of(); }
+    }
+
+    public record ToolStart(Execution execution, Consumer<Report> local) {}
+    public record ToolEnd(Execution execution, Report fact, long projectionId,
+                          Consumer<Map<String,String>> effects) {}
+    public record ToolFaultInfo(Execution execution, SendEvidence evidence, String reason) {}
+    public record ToolConfirm(Execution execution, String delivery, long version, long projectionId,
+                              Map<String,String> effects) {
+        public ToolConfirm {
+            effects = Collections.unmodifiableMap(new LinkedHashMap<>(effects));
+        }
+    }
+    public record ToolRevocation(Execution execution, String delivery, long version, long projectionId) {}
+    public interface StageTools {
+        CompletionStage<Call> beforeToolCall(HookContext<ToolStart> ctx);
+        CompletionStage<Report> afterToolCall(HookContext<ToolEnd> ctx);
+        CompletionStage<Void> onToolException(HookContext<ToolFaultInfo> ctx);
+        void confirm(HookContext<ToolConfirm> ctx);
+        /** 只撤销对应投影的授权，不施加业务副作用。 */
+        void revoke(ToolRevocation revocation);
+        /** 放弃计划或工具组完全退役时清理临时绑定，不发起远端取消。 */
+        default void releaseGroup(String groupId) {}
+    }
+    public interface StageToolProvider {
+        StageTools stageTools();
+    }
+
     public interface Hooks {
         /** 允许改写正文和业务属性。改变请求标识、路由、预算或保留属性时整次改写失效。 */
         default CompletionStage<Input> beforeInvoke(Scope scope,long generation,Input input) {

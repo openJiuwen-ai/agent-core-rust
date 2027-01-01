@@ -5,7 +5,7 @@ use super::super::{
     call_state::CallState,
     deadline_index::Kind,
     effect::{Effect, Projection, ReplyTask, Trace},
-    loop_event::Projected,
+    loop_event::{Projected, ProjectionStage},
     merge_window::MergeWindow,
     round_state::RoundState,
     settlement::{self, Action},
@@ -55,15 +55,22 @@ impl AsyncReactLoop {
     }
 
     pub(super) fn cancel_tool(&mut self, id: &str, reason: &str) -> bool {
-        if !self
-            .state
-            .calls
-            .get(id)
-            .is_some_and(CallState::blocks_dispatch)
-        {
+        let Some(call) = self.state.calls.get(id) else {
+            return false;
+        };
+        if call.terminal() {
             return false;
         }
-        self.cancel_call(id, reason, None);
+        if call.final_fact {
+            // 远端已结束，但投影尚未确认。只撤销本地授权，不能再次取消远端。
+            self.close_answer(id);
+            self.terminal(id);
+            self.diagnostics.record(&mut self.effects, "CANCEL", || {
+                Trace::call(&self.state.calls[id], reason).facts(json!({"projection":true}))
+            });
+        } else {
+            self.cancel_call(id, reason, None);
+        }
         true
     }
 
@@ -77,6 +84,7 @@ impl AsyncReactLoop {
         if !c.blocks_dispatch() || c.phase == CallPhase::CancelRequested {
             return;
         }
+        c.revoke_projection(&mut self.effects);
         if let Some(p) = c.permit {
             self.effects.push(Effect::Cancel(p, reason.into()));
         }
@@ -101,7 +109,7 @@ impl AsyncReactLoop {
 
     fn terminal(&mut self, id: &str) {
         let c = &mut self.state.calls[id];
-        c.revoke_projection();
+        c.revoke_projection(&mut self.effects);
         c.phase = CallPhase::Terminal;
         c.retry_cause = None;
         for k in [Kind::Call, Kind::B2, Kind::Retry] {
@@ -303,20 +311,23 @@ impl AsyncReactLoop {
             && c.execution
                 .as_ref()
                 .is_some_and(|t| t.authority.notify_once());
-        c.revoke_projection();
+        c.revoke_projection(&mut self.effects);
         c.final_fact = terminal;
         if terminal {
             self.state.deadlines.remove(Kind::Retry, id);
             c.retry_cause = None;
             c.phase = CallPhase::InFlight;
         }
+        self.next_projection += 1;
         let task = Arc::new(Projection {
+            id: self.next_projection,
             call,
             fact,
             authority: Authority::new(c.deadline),
             exception,
             progress_reply: progress_reply.map(Box::new),
         });
+        c.stage = Some(ProjectionStage::Projecting);
         c.projecting = Some(task.clone());
         self.effects.push(Effect::Project(task));
     }
@@ -328,7 +339,8 @@ impl AsyncReactLoop {
         let Some(c) = self.state.calls.get_mut(id) else {
             return;
         };
-        if c.projecting.as_ref().is_none_or(|p| !Arc::ptr_eq(p, task))
+        if c.stage != Some(event.stage)
+            || c.projecting.as_ref().is_none_or(|p| !Arc::ptr_eq(p, task))
             || c.terminal()
             || self.now >= c.deadline
             || c.attempt != call.attempt
@@ -343,7 +355,7 @@ impl AsyncReactLoop {
             }
         }
         let Some(mut report) = event.result.clone() else {
-            c.revoke_projection();
+            c.revoke_projection(&mut self.effects);
             if c.final_fact {
                 self.local_failure(id, "工具结果处理失败".into());
             }
@@ -363,10 +375,16 @@ impl AsyncReactLoop {
             return;
         }
         if !event.actions.is_empty() {
+            if event.stage != ProjectionStage::Projecting {
+                return;
+            }
+            c.stage = Some(ProjectionStage::Confirming);
             self.effects.push(Effect::Confirm(event));
             return;
         }
-        c.revoke_projection();
+        task.authority.revoked.cancel();
+        c.projecting = None;
+        c.stage = None;
         if !c.final_fact && c.working {
             return;
         }
@@ -941,6 +959,7 @@ impl AsyncReactLoop {
                     },
                 );
             }
+            self.effects.push(Effect::ReleaseGroup(g.id.clone()));
             false
         });
     }
@@ -987,7 +1006,7 @@ impl AsyncReactLoop {
             r.authority.revoked.cancel();
         }
         for c in self.state.calls.values_mut() {
-            c.revoke_projection();
+            c.revoke_projection(&mut self.effects);
         }
         self.state.closed = true;
         self.diagnostics

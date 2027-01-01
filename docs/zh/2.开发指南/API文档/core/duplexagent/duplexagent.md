@@ -103,6 +103,12 @@ SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期�
 - `historyLoadTimeoutMs` 是每代会话加载初始历史的独立时限，取正整数，默认 2000 毫秒，原为固定 30000 毫秒。慢存储可显式增大该值。超时会令本次打开失败，后续可重新打开。
 - `passOnMatcherTimeout` 默认为空数组。元素必须是 `requiredMatchers` 中不重复的名称，不能同时出现在 `stopOnError` 中。只有所列匹配器自身超时且轮次仍有预算时才按未命中继续。显式拒绝、回调异常和整轮超时均不放行。
 
+### 阶段回调
+
+- `Hooks::stage_hooks` 和 `Tools::stage_tools` 可分别返回 `StageHooks` 和 `StageTools`。引擎在装配时按端口实例解析一次，同一工具执行器的多个注册名共享绑定。默认沿用旧接口。启用阶段回调后，同一阶段只执行一次。
+- `HookContext` 提供作用域、代次、有效期和本次负载。请求元数据只透传 `rail.request.*` 及 `Hooks::metadata_keys` 显式允许的可编辑属性，保留键会导致装配失败。业务副作用按投影 ID 暂存，确认时才生效。撤销只移除对应投影，工具组退役时调用 `release_group` 清理临时绑定。
+- `Agent::reload_definition` 拒绝更换智能体 ID 或在 SA 与 DA 间切换。同一代输入重试复用原回执，完成后只保留幂等回执至会话释放。正的输入预算按整毫秒向下取整，最少 1 毫秒。
+
 ## 本地示例
 
 在仓库根目录下的示例项目中，创建下列 `Cargo.toml`，把 Rust 代码保存到 `src/main.rs`。在该项目中运行 `cargo run`，应打印一次 `OK`。示例使用内存上下文和本地模型，不需要远端服务。

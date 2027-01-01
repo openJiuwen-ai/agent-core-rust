@@ -29,7 +29,8 @@ public final class SessionEngine {
         return new NativeAgent(JniSession.create("agent", ports, Map.of(
                 "definition", definition, "tracing", ports.tracing(),
                 "receiptBoundary", bindings.receiptBoundary(), "matchers", bindings.matchers().keySet(),
-                "executors", bindings.executors().keySet(), "replies", bindings.replies().isPresent())));
+                "executors", ports.executors(), "metadataKeys", ports.metadataKeys(),
+                "replies", bindings.replies().isPresent())));
     }
 
     // ANDROID_PROFILE_END

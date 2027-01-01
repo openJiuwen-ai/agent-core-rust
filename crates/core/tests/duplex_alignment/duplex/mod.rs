@@ -52,6 +52,7 @@ mod session_boundary_test;
 mod session_entry_test;
 mod session_interleaving_test;
 mod settlement_test;
+mod stage_dispatch_test;
 mod tool_attempt_test;
 mod tool_policy_test;
 mod tool_reclamation_test;

@@ -7,6 +7,7 @@ use super::{
     context_engine::ContextEngine,
     effect::Effect,
     effect_executor::{diagnostic, observe, EffectExecutor, Prepared},
+    hook_dispatch::{BoundPorts, HookDispatch},
     loop_event::{Envelope, LoopEvent},
     scheduler::Clock,
     session_mailbox::{Observer, SessionMailbox},
@@ -261,7 +262,7 @@ struct AgentRuntime {
     id: String,
     instance: String,
     boundary: ReceiptBoundary,
-    ports: Arc<Bindings>,
+    ports: Arc<BoundPorts>,
     registry: Mutex<Registry>,
     observer: Option<Observer>,
     clock: Clock,
@@ -294,6 +295,7 @@ impl Agent {
     ) -> PortResult<Self> {
         let id = definition.agent_id.clone();
         let published = validate(definition, &ports, 1)?;
+        let ports = BoundPorts::bind(ports)?;
         let registry = Registry {
             config: published.config,
             generation: 0,
@@ -323,10 +325,10 @@ impl Agent {
     pub fn reload_definition(&self, next: Definition) -> Receipt {
         let mut state = self.0.lock();
         let version = state.config.version;
-        if state.stopping || next.agent_id != self.0.id {
+        if state.stopping || next.agent_id != self.0.id || state.config.da != (next.role == "DA") {
             return Receipt::new(next.agent_id, "REJECTED", "scope", version);
         }
-        let published = match validate(next, &self.0.ports, version + 1) {
+        let published = match validate(next, &self.0.ports.raw, version + 1) {
             Ok(v) => v,
             Err(e) => return Receipt::new(&self.0.id, "FAILED", e.to_string(), version),
         };
@@ -340,7 +342,7 @@ impl Agent {
         if tenant.trim().is_empty() || source.trim().is_empty() {
             return Receipt::new(source, "REJECTED", "catalog identity", 0);
         }
-        let Some(executor) = self.0.ports.executors.get(source) else {
+        let Some(executor) = self.0.ports.raw.executors.get(source) else {
             return Receipt::new(source, "REJECTED", "no catalog", 0);
         };
         if self.0.lock().stopping {
@@ -523,6 +525,7 @@ struct Pending {
     admitted: watch::Sender<Option<Receipt>>,
     completed: watch::Sender<Option<Receipt>>,
     prepared: Option<Prepared>,
+    preparing: CancellationToken,
 }
 impl Pending {
     fn new(input: Input) -> Self {
@@ -532,6 +535,7 @@ impl Pending {
             admitted: watch::channel(None).0,
             completed: watch::channel(None).0,
             prepared: None,
+            preparing: CancellationToken::new(),
         }
     }
     fn receipt(&self) -> RequestReceipt {
@@ -541,17 +545,17 @@ impl Pending {
             completed: self.completed.subscribe(),
         }
     }
-    fn begin(&mut self, identity: Arc<Identity>, config: &Config, hooks: Arc<dyn Hooks>) {
+    fn begin(&mut self, identity: Arc<Identity>, config: &Config, hooks: Arc<HookDispatch>) {
         let (tx, rx) = watch::channel(None);
         self.prepared = Some(rx);
         let original = self.input.clone();
-        let budget = original
-            .remaining
-            .min(Duration::from_millis(config.prepare_ms))
-            .max(Duration::from_millis(1));
+        let budget = Duration::from_millis(original.remaining_ms().min(config.prepare_ms));
+        let preparing = self.preparing.clone();
+        let guard = preparing.clone().drop_guard();
         tokio::spawn(async move {
+            let live = Live(Arc::new(move || !preparing.is_cancelled()));
             let prepare =
-                hooks.before_invoke(&identity.scope, identity.generation, original.clone());
+                hooks.before_invoke(&identity.scope, identity.generation, original.clone(), live);
             let effective = match tokio::time::timeout(
                 budget,
                 AssertUnwindSafe(prepare).catch_unwind(),
@@ -571,6 +575,7 @@ impl Pending {
                 }
                 _ => original,
             };
+            drop(guard);
             tx.send_replace(Some(effective));
         });
     }
@@ -578,7 +583,7 @@ impl Pending {
         &mut self,
         receipt: Receipt,
         identity: &Arc<Identity>,
-        hooks: Option<Arc<dyn Hooks>>,
+        hooks: Option<Arc<HookDispatch>>,
         await_follow_ups: bool,
     ) {
         if self.completed.borrow().is_some() || self.committed_version.is_some() {
@@ -590,6 +595,7 @@ impl Pending {
         if receipt.status == "ADMITTED" {
             return;
         }
+        self.preparing.cancel();
         // 业务提交仍触发原有 Rail。需要完整结果时，仅推迟同一个 completed 回执。
         if await_follow_ups && receipt.status == "COMMITTED" {
             self.committed_version = Some(receipt.version);
@@ -622,6 +628,8 @@ impl Pending {
 #[derive(Default)]
 struct Requests {
     inputs: HashMap<String, Pending>,
+    // 已结束的请求只保留可重放的回执，不再持有正文、属性和准备任务。
+    receipts: HashMap<String, RequestReceipt>,
     cancel_id: u64,
     cancels: HashMap<u64, oneshot::Sender<Receipt>>,
 }
@@ -661,7 +669,7 @@ impl Slot {
         initial: Attributes,
         catalog: Arc<Catalog>,
         rx: mpsc::UnboundedReceiver<Envelope>,
-        ports: Arc<Bindings>,
+        ports: Arc<BoundPorts>,
         clock: Clock,
         models: CapacityPool,
         tools: CapacityPool,
@@ -673,7 +681,7 @@ impl Slot {
             .get("minRevision")
             .map_or(Ok(0), |s| s.parse::<u64>())
             .map_err(|_| PortError::invalid("minRevision"))?;
-        let port = (ports.context_factory)(&self.identity.scope, self.identity.generation);
+        let port = (ports.raw.context_factory)(&self.identity.scope, self.identity.generation);
         let loaded = tokio::select! {
             biased;
             _ = self.closing.cancelled() => None,
@@ -742,17 +750,22 @@ impl Slot {
                             }
                         }
                         Effect::Response(r) => {
-                            if let Some(input) = self.requests().inputs.get_mut(&r.id) {
+                            let mut requests = self.requests();
+                            let id = r.id.clone();
+                            if let Some(input) = requests.inputs.get_mut(&id) {
                                 input.complete(
                                     r,
                                     &self.identity,
                                     Some(ports.hooks.clone()),
                                     self.await_follow_ups,
                                 );
+                                if input.completed.borrow().is_some() {
+                                    requests.inputs.remove(&id);
+                                }
                             }
                         }
                         Effect::Settled(r) => {
-                            if let Some(input) = self.requests().inputs.get_mut(&r.id) {
+                            if let Some(mut input) = self.requests().inputs.remove(&r.id) {
                                 if input.committed_version.take().is_some() {
                                     input.completed.send_replace(Some(r));
                                 }
@@ -885,7 +898,7 @@ impl Session {
     ///
     /// # Errors
     /// DA 会话、非法输入、会话关闭、预算耗尽或模型执行失败时返回端口错误。
-    pub async fn evaluate(&self, input: Input) -> PortResult<Answer> {
+    pub async fn evaluate(&self, mut input: Input) -> PortResult<Answer> {
         if self.slot.config.da
             || input.reply_to.is_some()
             || input.input_id.trim().is_empty()
@@ -895,10 +908,9 @@ impl Session {
                 "expected SA input with remaining budget",
             ));
         }
+        input.attributes = self._owner.0.ports.hooks.metadata(&input.attributes);
         let clock = self._owner.0.clock;
-        let deadline = clock
-            .now()
-            .saturating_add(input.remaining.as_nanos().min(u64::MAX as u128) as u64);
+        let deadline = after(clock.now(), input.remaining_ms());
         let evaluation = async {
             self.ready().await?;
             let (tx, rx) = oneshot::channel();
@@ -971,8 +983,8 @@ impl Session {
                 completed: rx,
             };
         }
-        if let Some(pending) = requests.inputs.get(&id) {
-            return pending.receipt();
+        if let Some(receipt) = requests.receipts.get(&id) {
+            return receipt.clone();
         }
         let mut pending = Pending::new(input.clone());
         let receipt = pending.receipt();
@@ -984,7 +996,10 @@ impl Session {
                 false,
             );
         }
-        requests.inputs.insert(id, pending);
+        requests.receipts.insert(id.clone(), receipt.clone());
+        if pending.completed.borrow().is_none() {
+            requests.inputs.insert(id, pending);
+        }
         receipt
     }
     /// 取消指定输入、调用或委派。已完成和未知目标返回 REJECTED。

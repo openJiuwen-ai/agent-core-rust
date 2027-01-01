@@ -126,6 +126,11 @@ pub struct Input {
 impl Input {
     pub(crate) const PREEMPT_ACTIVE_ROUND: &'static str = "duplex.preemptActiveRound";
 
+    // Java Duration.toMillis 向下取整，正预算至少保留一毫秒，超长预算按 long 上限处理。
+    pub(crate) fn remaining_ms(&self) -> u64 {
+        self.remaining.as_millis().clamp(1, i64::MAX as u128) as u64
+    }
+
     /// 与 Java Input.editableAttribute 一致。query 只能由正文生成。
     pub(crate) fn editable_attribute(key: &str) -> bool {
         if key.starts_with("rail.request.") {
@@ -610,9 +615,101 @@ pub struct Completion {
     pub revision: u64,
 }
 
+/// 单次回调的上下文。只携带 rail.request.* 和宿主明确允许的属性，执行副作用前须检查 live。
+#[derive(Clone)]
+pub struct HookContext<P> {
+    pub scope: Scope,
+    pub generation: u64,
+    pub metadata: Attributes,
+    pub live: Live,
+    pub payload: P,
+}
+
+/// 用户输入的最终回执。
+pub struct InvokeEnd {
+    pub input: Input,
+    pub terminal: Receipt,
+}
+
+/// 准备本轮所见的只读视图和剩余预算。
+pub struct RoundStart {
+    pub view: View,
+    pub budget: Duration,
+}
+
+/// 模型结束时的实际输入、答复及已输出前缀。
+pub struct ModelEnd {
+    pub input: RoundInput,
+    pub answer: Answer,
+    pub prefix: String,
+}
+
+/// 轮次结束时的答复及提交信息，包含已打断的通知。
+pub struct RoundEnd {
+    pub input: RoundInput,
+    pub answer: Answer,
+    pub completion: Completion,
+}
+
+/// 一次模型尝试的失败信息。
+pub struct ModelFaultInfo {
+    pub input: RoundInput,
+    pub attempt: u32,
+    pub reason: String,
+}
+
+/// 安全降级的原始输入与失败原因。
+pub struct FallbackInfo {
+    pub view: View,
+    pub input: Vec<Message>,
+    pub reason: String,
+}
+
+/// 可选的分阶段钩子。选定后不再调用同一阶段的旧钩子，失败沿用引擎回退策略。
+#[async_trait]
+pub trait StageHooks: Send + Sync {
+    /// 改写输入正文和可编辑属性，保留身份与预算。
+    async fn before_invoke(&self, ctx: HookContext<Input>) -> PortResult<Input> {
+        Ok(ctx.payload)
+    }
+    /// 观察本次调用的终态，不阻塞回执。
+    async fn after_invoke(&self, _ctx: HookContext<InvokeEnd>) {}
+    /// 准备本轮环境，不能替换视图身份。
+    async fn before_round(&self, ctx: HookContext<RoundStart>) -> PortResult<View> {
+        Ok(ctx.payload.view)
+    }
+    /// 模型调用前允许缩短预算及增补环境。
+    async fn before_model_call(&self, ctx: HookContext<RoundInput>) -> PortResult<RoundInput> {
+        Ok(ctx.payload)
+    }
+    /// 调整模型答复，不得改写已播报的前缀。
+    async fn after_model_call(&self, ctx: HookContext<ModelEnd>) -> PortResult<Answer> {
+        Ok(ctx.payload.answer)
+    }
+    /// 提交前处理答复；打断时仅作通知。
+    async fn after_round(&self, ctx: HookContext<RoundEnd>) -> PortResult<Answer> {
+        Ok(ctx.payload.answer)
+    }
+    /// 观察已经启动的模型尝试的失败。
+    async fn on_model_exception(&self, _ctx: HookContext<ModelFaultInfo>) {}
+    /// 生成不含工具调用的安全答复，默认保留原错误。
+    async fn failure(&self, ctx: HookContext<FallbackInfo>) -> PortResult<Answer> {
+        Err(PortError::invalid(ctx.payload.reason))
+    }
+}
+
 /// 会话钩子。默认不改动输入输出，错误通过 PortError 表达。
 #[async_trait]
 pub trait Hooks: Send + Sync {
+    /// 在装配时选择分阶段适配器。默认沿用原回调。
+    fn stage_hooks(&self) -> Option<Arc<dyn StageHooks>> {
+        None
+    }
+    /// 额外透传的业务属性。保留的身份、路由与系统字段会使装配失败。
+    fn metadata_keys(&self) -> HashSet<String> {
+        HashSet::new()
+    }
+
     /// 请求被接受后调用一次，可改写正文和业务属性。query 由正文派生。
     /// 修改身份、路由、预算或保留属性，或回调失败、超时时，整次改写回退到原请求。
     async fn before_invoke(
@@ -829,9 +926,78 @@ pub enum PreparedCall {
     Local(Report),
 }
 
+/// 对尚未向外发送的工具调用进行预处理。
+pub struct ToolStart {
+    pub execution: Execution,
+}
+
+/// 一个工具报告及本次投影的唯一编号。
+pub struct ToolEnd {
+    pub execution: Execution,
+    pub fact: Report,
+    pub projection_id: u64,
+}
+
+/// 工具尝试失败时的发送证据。
+pub struct ToolFaultInfo {
+    pub execution: Execution,
+    pub evidence: SendEvidence,
+    pub reason: String,
+}
+
+/// 已获准执行的有序操作。提交前仍须验证阶段存活。
+pub struct ToolConfirm {
+    pub execution: Execution,
+    pub delivery: String,
+    pub version: i64,
+    pub projection_id: u64,
+    pub effects: ToolEffects,
+}
+
+/// 只撤销匹配的投影授权，不取消远程工具。
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRevocation {
+    pub execution: Execution,
+    pub delivery: String,
+    pub version: i64,
+    pub projection_id: u64,
+}
+
+/// 分阶段工具回调。工具的物理执行仍由原 Tools 端口负责。
+#[async_trait]
+pub trait StageTools: Send + Sync {
+    /// 可改写参数或直接返回本地报告。
+    async fn before_tool_call(&self, ctx: HookContext<ToolStart>) -> PortResult<PreparedCall> {
+        Ok(PreparedCall::Execute(ctx.payload.execution.call))
+    }
+    /// 生成投影和有序动作。动作必须等确认后再执行。
+    async fn after_tool_call(
+        &self,
+        ctx: HookContext<ToolEnd>,
+    ) -> PortResult<(Report, ToolEffects)> {
+        Ok((ctx.payload.fact, ToolEffects::new()))
+    }
+    /// 接收工具异常通知。
+    async fn on_tool_exception(&self, _ctx: HookContext<ToolFaultInfo>) {}
+    /// 只提交仍然有效的投影动作。
+    fn confirm(&self, _ctx: HookContext<ToolConfirm>) -> PortResult<()> {
+        Ok(())
+    }
+    /// 作废尚未确认的授权，不执行任何业务动作。
+    fn revoke(&self, _revocation: ToolRevocation) {}
+    /// 在工具组完整退役或提案放弃后释放宿主缓存。
+    fn release_group(&self, _group_id: &str) {}
+}
+
 /// 提供工具目录、执行及结果投影的宿主端口。
 #[async_trait]
 pub trait Tools: Send + Sync {
+    /// 装配时按工具端口身份解析一次，未提供时沿用原回调。
+    fn stage_tools(&self) -> Option<Arc<dyn StageTools>> {
+        None
+    }
+
     /// 原子刷新一个租户下的单一来源，工具名跨来源唯一。
     async fn refresh(&self, tenant: &str, source: &str) -> PortResult<HashMap<String, Policy>>;
     /// 启动前处理，禁止替换 call_id。

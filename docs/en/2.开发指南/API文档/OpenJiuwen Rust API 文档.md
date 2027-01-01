@@ -36,6 +36,6 @@ Unsupported typed calls fail at Java compilation; shared methods such as
 Use one profile per application and recompile consumers when switching. See the
 [JNI build guide](../../../../crates/ffi/jni/README.md#building-the-artifacts).
 
-`openjiuwen_core::duplexagent` exposes local agents and host-bound sessions. Under `crates/core/src/duplex_agent/duplex/`, `agent/` assembles ports, `voice/` provides audio capabilities and `host/` owns device policy. See the [157 primary file pairs](../../../architecture/duplex-java-rust.csv), [shared Java and JNI host files](../../../architecture/duplex-java-host-rust.csv) and the [duplex guide](core/duplexagent/duplexagent.md).
+`openjiuwen_core::duplexagent` exposes local agents and host-bound sessions. Under `crates/core/src/duplex_agent/duplex/`, `agent/` assembles ports, `voice/` provides audio capabilities and `host/` owns device policy. See the [159 primary file pairs](../../../architecture/duplex-java-rust.csv), [shared Java and JNI host files](../../../architecture/duplex-java-host-rust.csv) and the [duplex guide](core/duplexagent/duplexagent.md).
 
 See the [core overview](core.README.md#prerequisites) for dependency configuration, Rustdoc validation commands, and feature conditions.
