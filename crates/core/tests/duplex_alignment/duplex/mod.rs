@@ -13,6 +13,7 @@ mod architecture_guard;
 mod architecture_test;
 mod archive_test;
 mod arrival_facts_test;
+mod b1_settlement_test;
 mod binding_test;
 mod call_path_probe;
 mod call_path_test;

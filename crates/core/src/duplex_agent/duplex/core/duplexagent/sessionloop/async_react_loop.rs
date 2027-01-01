@@ -1015,8 +1015,14 @@ impl AsyncReactLoop {
             }
             if !cancel.is_empty() {
                 let plan = self.diagnostics.enabled().then(|| c.plan.clone());
+                let mut need_settlement = false;
                 for old in cancel {
                     self.cancel_call(&old, "B1", plan.as_ref().map(|call| (call, &strategy)));
+                    need_settlement |= self.state.calls[&old].terminal();
+                }
+                // 排队调用同步终止后，同组结果可能已齐，不能等下一条回调才放行。
+                if need_settlement {
+                    self.settle();
                 }
             }
             if !wait.is_empty() {

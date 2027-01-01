@@ -82,6 +82,8 @@ async fn run_once(agent: &DuplexReActAgent) {
 
 SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期实例。先调用 `refresh_capabilities`，再调用 `open_session(scope, context)`。每条输入只调用 `session.submit(input)`。U2 可以在 U1 工具返回前提交。`reload_definition` 更新后续会话使用的定义，`stop_sessions("DRAIN")` 可以等待工作收尾。自定义绑定的实例从端口接收输入输出，`invoke_controller` 等本地入口需要本地构造函数。
 
+开启 `concurrentPolicy` 后，新的短工具可按 B1 策略取消其他组中排队的长工具。如果取消立即生效，引擎会在同一事件内重新检查同组结果。满足放行条件的结果立即入队，无需等待其他轮次的输出或持久化回执。正在执行的工具仍需确认停止后才能归还并发额度。
+
 `SessionOutput::new(lookup)` 由宿主按作用域、代次和 `view.environment["inputId"]` 查找 `Arc<Endpoint>`。工具轮的 `origin_id` 标识批次。`Endpoint::new(observer)` 将逐段文本、封口和结束分别交给 `SessionObserver::on_segment`、`on_sealed` 和 `on_end`。跳号或交付失败时 `on_failure` 接收错误，重复片段和重复封口会被忽略。端点已经解绑时返回 `CLOSED`。
 
 默认 `ReceiptBoundary::Commit` 在 U 提交后发布 `completed()`，端点仍可收到 T。`for_sessions_with_options(definition, bindings, ReceiptBoundary::AfterFollowUps, None)` 会等到关联工具、输出和写入收尾。本地调用用它回收绑定。已提交的请求在工作收尾前被取消时返回 `CANCELLED`，会话提前关闭时返回 `FAILED`。DA 使用委派终态。两种等待方式都通过 `Output` 交付正常回答。
