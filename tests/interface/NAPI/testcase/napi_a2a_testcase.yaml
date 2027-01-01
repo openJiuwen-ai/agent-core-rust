@@ -1,0 +1,1602 @@
+# ============================================================
+# Test Case Bundle — NAPI A2A 面（a2aServer/a2a client）
+# design: openspec/tests/design/interface/napi_a2a.md (TSD_IF_NAPI_A2A_20261117)
+# generated_by: inline (interface_test_design 内联生成，testcase_gen 检测到即跳过)
+# 执行环境: HarmonyOS 设备/模拟器 + ArkTS ohostest 测试壳（hdc 部署）
+# fixture: echo server（本仓 lf_axum_server）+ a2aServerStart 自举
+# 口径注记:
+#   - 三键信封（120400/120403/120404）；wire 透传（-32601/-32700/-32001/-32002）按底层契约断言
+#   - PollEvent 超时 → null（Q-02 已核证）；client 缺参 → 120400（Q-08 码族）
+#   - 实测留痕用例 record 断言不预设码值；120401 实现内部条件留痕
+# ============================================================
+bundle_info:
+  bundle_id: TCB_IF_NAPI_A2A_20261117
+  design_id: TSD_IF_NAPI_A2A_20261117
+  category: interface
+  extend_of: ""
+  version: 1.0.0
+  generated_at: 2026-11-17
+  generated_by: inline
+  code_root: "src/tests/arkts/tests/if/napi_a2a/"
+
+testcases:
+
+  # ============== 域一 a2aServer (TP-IF-001~036) ==============
+  - tc_id: TC_IF_NAPI_A2A_IF_001
+    testpoint_ref: TP-IF-001
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, start]
+    preconditions: ["fixture_arkts_shell", "fixture_card: 合法 agentCardJson（BuildJsonRpcCard 产出）"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerStart（config 缺省）"
+        input: { agentCardJson: "${fixture_card}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_002
+    testpoint_ref: TP-IF-002
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-server, start, http]
+    preconditions: ["fixture_server_started: a2aServerStart 已启动"]
+    steps:
+      - order: 1
+        action: "GET /.well-known/agent-card.json 验证端点可达"
+        input: { url: "http://127.0.0.1:<server_port>/.well-known/agent-card.json" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "HTTP 200 且卡可解析"
+          observable: "resp.status == 200 && JSON.parse(body).name 存在"
+          assert_fn: assert_http_card
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_003
+    testpoint_ref: TP-IF-003
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, start]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerStart 实例 1"
+        input: { agentCardJson: "${fixture_card}" }
+      - order: 2
+        action: "a2aServerStart 实例 2"
+        input: { agentCardJson: "${fixture_card}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "两句柄独立且 >0"
+          observable: "ret1 > 0 && ret2 > 0 && ret1 != ret2"
+          assert_fn: assert_not_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_004
+    testpoint_ref: TP-IF-004
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerStart（坏卡 JSON）"
+        input: { agentCardJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120403 }
+      external:
+        - id: EXT-1
+          desc: "120403"
+          observable: "parsed.code == 120403"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_005
+    testpoint_ref: TP-IF-005
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-08：start 缺参→120403"
+    steps:
+      - order: 1
+        action: "a2aServerStart（缺参）"
+        input: {}
+    expected:
+      return_error: { kind: structured, code: 120403 }
+      external:
+        - id: EXT-1
+          desc: "120403"
+          observable: "parsed.code == 120403"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_006
+    testpoint_ref: TP-IF-006
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, lifecycle]
+    preconditions: ["fixture_server_started"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerStop"
+        input: { handle: "${fixture_server_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_007
+    testpoint_ref: TP-IF-007
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, lifecycle]
+    preconditions: ["fixture_server_started"]
+    steps:
+      - order: 1
+        action: "a2aServerStop"
+        input: { handle: "${fixture_server_handle}" }
+      - order: 2
+        action: "a2aServerIsRunning 验证"
+        input: { handle: "${fixture_server_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "IsRunning==0"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_008
+    testpoint_ref: TP-IF-008
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, lifecycle]
+    preconditions: ["fixture_server_started"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerIsRunning（运行中）"
+        input: { handle: "${fixture_server_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_009
+    testpoint_ref: TP-IF-009
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, lifecycle]
+    preconditions: ["server 已 stop"]
+    steps:
+      - order: 1
+        action: "a2aServerIsRunning（停止后）"
+        input: { handle: "${fixture_server_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_010
+    testpoint_ref: TP-IF-010
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server]
+    preconditions: ["fixture_arkts_shell"]
+    note: "未登记 handle 实测留痕"
+    steps:
+      - order: 1
+        action: "a2aServerIsRunning（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_011
+    testpoint_ref: TP-IF-011
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, handler]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerRegisterHandler"
+        input: { agentId: "host-agent", invokeFn: "<宿主回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "非错误信封确认"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_012
+    testpoint_ref: TP-IF-012
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, handler]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerRegisterHandler（streamFn 缺省）"
+        input: { agentId: "host-agent-2", invokeFn: "<宿主回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "注册成功"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_013
+    testpoint_ref: TP-IF-013
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, handler]
+    preconditions: ["host-agent 已注册"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerUnregisterHandler"
+        input: { agentId: "host-agent" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_014
+    testpoint_ref: TP-IF-014
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, handler]
+    note: "未注册 agentId 反注册实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerUnregisterHandler（未注册）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_015
+    testpoint_ref: TP-IF-015
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, push]
+    preconditions: ["fixture_arkts_shell"]
+    note: "上游推送：真实 sink 句柄依赖注册链路，形状实测留痕"
+    steps:
+      - order: 1
+        action: "调用 a2aServerEmitStreamFrame"
+        input: { sinkHandle: 1, frameJson: '{"type":"a2a_event","payload":{}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_016
+    testpoint_ref: TP-IF-016
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, push]
+    note: "未登记 sink 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerEmitStreamFrame（未登记 sink）"
+        input: { sinkHandle: 999999, frameJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_017
+    testpoint_ref: TP-IF-017
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, push]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerEmitStreamEnd"
+        input: { sinkHandle: 1 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_018
+    testpoint_ref: TP-IF-018
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, push]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerEmitStreamEnd（errorMessage 变体）"
+        input: { sinkHandle: 1, errorMessage: "host failure" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_019
+    testpoint_ref: TP-IF-019
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, transport]
+    preconditions: ["fixture_core_agent: core registry 内 agent（agentCreate/duplexAgentCreate 产物）"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerRegisterExecutor"
+        input: { agentId: "<core agent id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_020
+    testpoint_ref: TP-IF-020
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, transport]
+    note: "未登记 agentId 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerRegisterExecutor（未登记 agentId）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_021
+    testpoint_ref: TP-IF-021
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, transport]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerSetTaskStoreInMemory"
+        input: { agentId: "<core agent id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_022
+    testpoint_ref: TP-IF-022
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "CONST-004：测试环境无真实 redis，120404 自然触发"
+    steps:
+      - order: 1
+        action: "a2aServerSetTaskStoreRedis（url 格式错）"
+        input: { agentId: "<core agent id>", redisUrl: "not-a-url" }
+    expected:
+      return_error: { kind: structured, code: 120404 }
+      external:
+        - id: EXT-1
+          desc: "120404"
+          observable: "parsed.code == 120404"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_023
+    testpoint_ref: TP-IF-023
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-server, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerSetTaskStoreRedis（合法格式不可达）"
+        input: { agentId: "<core agent id>", redisUrl: "redis://127.0.0.1:1/0" }
+    expected:
+      return_error: { kind: structured, code: 120404 }
+      external:
+        - id: EXT-1
+          desc: "120404"
+          observable: "parsed.code == 120404"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_024
+    testpoint_ref: TP-IF-024
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-server, transport]
+    preconditions: ["host-agent 已注册（IF_011）"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerHandleRequest（unary SendMessage body）"
+        input: { agentId: "host-agent", body: '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m1","role":"ROLE_USER","parts":[{"text":"hi"}]}}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "响应 JSON（result/task 或宿主回调产出）"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_025
+    testpoint_ref: TP-IF-025
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-server, transport, stream]
+    preconditions: ["host-agent 已注册（含 streamFn）"]
+    steps:
+      - order: 1
+        action: "a2aServerHandleRequest（streaming body + onEvent）"
+        input: { agentId: "host-agent", body: '{"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{"message":{"messageId":"m2","role":"ROLE_USER","parts":[{"text":"hi"}]}}}', onEvent: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "a2a_event×N+stream_end 帧序列"
+          observable: "frames 含 stream_end 终帧"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_026
+    testpoint_ref: TP-IF-026
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-server, transport, passthrough]
+    preconditions: ["transport executor 已注册（IF_019）"]
+    note: "wire 委托：未知方法→-32601（底层契约透传）"
+    steps:
+      - order: 1
+        action: "a2aServerHandleRequest（未知 method）"
+        input: { agentId: "<core agent id>", body: '{"jsonrpc":"2.0","id":1,"method":"foo.bar"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "-32601 透传"
+          observable: "parsed.error.code == -32601"
+          assert_fn: assert_rpc_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_027
+    testpoint_ref: TP-IF-027
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, transport]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerHandleRequest（未注册 agentId）"
+        input: { agentId: "no-such-agent", body: '{"jsonrpc":"2.0","id":1,"method":"SendMessage"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "错误信封（按实测记录）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_028
+    testpoint_ref: TP-IF-028
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-server, transport, passthrough]
+    note: "wire 委托：坏 body→-32700/400 透传（实测留痕）"
+    preconditions: ["transport executor 已注册"]
+    steps:
+      - order: 1
+        action: "a2aServerHandleRequest（body 坏 JSON）"
+        input: { agentId: "<core agent id>", body: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_029
+    testpoint_ref: TP-IF-029
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, transport]
+    note: "缺参实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerHandleRequest（缺参）"
+        input: { agentId: "<core agent id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_030
+    testpoint_ref: TP-IF-030
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server]
+    note: "取消结果 1/0 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerCancelTaskExecution"
+        input: { taskId: "no-such-task" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_031
+    testpoint_ref: TP-IF-031
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, card]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerBuildJsonRpcCard"
+        input: { inputsJson: '{"name":"napi-agent","description":"簇④","url":"http://127.0.0.1:9000/a2a/jsonrpc/"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "卡片含 supportedInterfaces"
+          observable: "parsed.supportedInterfaces 存在"
+          assert_fn: assert_card
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_032
+    testpoint_ref: TP-IF-032
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerBuildJsonRpcCard（坏 inputs）"
+        input: { inputsJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120403 }
+      external:
+        - id: EXT-1
+          desc: "120403"
+          observable: "parsed.code == 120403"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_033
+    testpoint_ref: TP-IF-033
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, context]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerBuildRequestContext（全参）"
+        input: { taskId: "t-1", sessionId: "s-1", metadataJson: '{"k":"v"}', headersJson: '{}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "上下文可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_034
+    testpoint_ref: TP-IF-034
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, context]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerBuildRequestContext（仅 taskId）"
+        input: { taskId: "t-2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "上下文可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_035
+    testpoint_ref: TP-IF-035
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, convert]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aServerConvertMessage"
+        input: { messageJson: '{"messageId":"m1","role":"ROLE_USER","parts":[{"text":"hi"}]}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "转换 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_036
+    testpoint_ref: TP-IF-036
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-server, convert]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aServerConvertMessage（taskId/contextId 显式）"
+        input: { messageJson: '{"messageId":"m1","role":"ROLE_USER","parts":[{"text":"hi"}]}', taskId: "t-1", contextId: "c-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "转换 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  # ============== 域二 a2a client (TP-IF-037~077) ==============
+  - tc_id: TC_IF_NAPI_A2A_IF_037
+    testpoint_ref: TP-IF-037
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, create, echo]
+    preconditions: ["fixture_echo_server: 本仓 a2a echo server 已启动"]
+    steps:
+      - order: 1
+        action: "调用 a2aCreate"
+        input: { configJson: '{"endpoint":"http://127.0.0.1:<echo_port>/a2a/jsonrpc/"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_038
+    testpoint_ref: TP-IF-038
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client]
+    note: "守卫外路径实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aCreate（坏 config）"
+        input: { configJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_039
+    testpoint_ref: TP-IF-039
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, destroy]
+    preconditions: ["fixture_client_handle"]
+    steps:
+      - order: 1
+        action: "调用 a2aDestroy"
+        input: { handle: "${fixture_client_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_040
+    testpoint_ref: TP-IF-040
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, destroy]
+    preconditions: ["fixture_client_handle_d 已销毁"]
+    note: "销毁后行为实测留痕"
+    steps:
+      - order: 1
+        action: "a2aDestroy"
+        input: { handle: "${fixture_client_handle_d}" }
+      - order: 2
+        action: "a2aSendMessage 验证不可用"
+        input: { handle: "${fixture_client_handle_d}", requestJson: '{"jsonrpc":"2.0","id":1,"method":"SendMessage"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_041
+    testpoint_ref: TP-IF-041
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, send, echo]
+    preconditions: ["fixture_client_handle: 指向 echo", "fixture_request: a2aBuildSendMessageRequest 产出"]
+    steps:
+      - order: 1
+        action: "调用 a2aSendMessage"
+        input: { handle: "${fixture_client_handle}", requestJson: "${fixture_request}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "透传响应形状（task/message）"
+          observable: "parsed 含 task 或 message 形状"
+          assert_fn: assert_a2a_response
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_042
+    testpoint_ref: TP-IF-042
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, send]
+    preconditions: ["fixture_client_handle"]
+    steps:
+      - order: 1
+        action: "a2aSendMessage（timeout 显式）"
+        input: { handle: "${fixture_client_handle}", requestJson: "${fixture_request}", timeout: 30 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_043
+    testpoint_ref: TP-IF-043
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-08：client 缺参/未登记→120400"
+    steps:
+      - order: 1
+        action: "a2aSendMessage（未登记 handle）"
+        input: { handle: 999999, requestJson: "{}" }
+    expected:
+      return_error: { kind: structured, code: 120400 }
+      external:
+        - id: EXT-1
+          desc: "120400"
+          observable: "parsed.code == 120400"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_044
+    testpoint_ref: TP-IF-044
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client]
+    note: "守卫外路径实测留痕"
+    preconditions: ["fixture_client_handle"]
+    steps:
+      - order: 1
+        action: "a2aSendMessage（requestJson 坏）"
+        input: { handle: "${fixture_client_handle}", requestJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_045
+    testpoint_ref: TP-IF-045
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, error-code]
+    preconditions: ["fixture_client_handle"]
+    steps:
+      - order: 1
+        action: "a2aSendMessage（缺参）"
+        input: { handle: "${fixture_client_handle}" }
+    expected:
+      return_error: { kind: structured, code: 120400 }
+      external:
+        - id: EXT-1
+          desc: "120400"
+          observable: "parsed.code == 120400"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_046
+    testpoint_ref: TP-IF-046
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, passthrough]
+    preconditions: ["fixture_client_handle"]
+    note: "wire 委托：未知任务→-32001 透传形状（底层 TSD_IF_A2A_JSON_RPC TP-IF-050 语义）"
+    steps:
+      - order: 1
+        action: "a2aGetTask（未知 taskId）"
+        input: { handle: "${fixture_client_handle}", taskId: "no-such-task" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "-32001 透传形状（按实测记录包装）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_048
+    testpoint_ref: TP-IF-048
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aGetTask（未登记 handle）"
+        input: { handle: 999999, taskId: "t" }
+    expected:
+      return_error: { kind: structured, code: 120400 }
+      external:
+        - id: EXT-1
+          desc: "120400"
+          observable: "parsed.code == 120400"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_049
+    testpoint_ref: TP-IF-049
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, cancel]
+    preconditions: ["fixture_client_handle"]
+    note: "echo 即时完成→-32002 透传实测留痕"
+    steps:
+      - order: 1
+        action: "a2aCancelTask"
+        input: { handle: "${fixture_client_handle}", taskId: "no-such-task" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_050
+    testpoint_ref: TP-IF-050
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aCancelTask（未登记 handle）"
+        input: { handle: 999999, taskId: "t" }
+    expected:
+      return_error: { kind: structured, code: 120400 }
+      external:
+        - id: EXT-1
+          desc: "120400"
+          observable: "parsed.code == 120400"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_051
+    testpoint_ref: TP-IF-051
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, streaming]
+    preconditions: ["fixture_client_handle_s: streaming 客户端句柄"]
+    steps:
+      - order: 1
+        action: "调用 a2aSendStreamingStart"
+        input: { handle: "${fixture_client_handle_s}", requestJson: "${fixture_request}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "streamHandle >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_052
+    testpoint_ref: TP-IF-052
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, streaming]
+    note: "未登记 handle 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aSendStreamingStart（未登记 handle）"
+        input: { handle: 999999, requestJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_053
+    testpoint_ref: TP-IF-053
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, streaming]
+    preconditions: ["streamHandle 已建立（IF_051）"]
+    steps:
+      - order: 1
+        action: "调用 a2aPollEvent（事件帧）"
+        input: { streamHandle: "${fixture_stream_handle}", timeoutMs: 5000 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "事件 JSON 串（非 null）"
+          observable: "ret !== null && JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_054
+    testpoint_ref: TP-IF-054
+    priority: P0
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, streaming, boundary]
+    preconditions: ["streamHandle 已建立且事件已耗尽"]
+    note: "Q-02：超时→null（非错误）"
+    steps:
+      - order: 1
+        action: "a2aPollEvent（超时极短）"
+        input: { streamHandle: "${fixture_stream_handle}", timeoutMs: 1 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 null"
+          observable: "ret === null"
+          assert_fn: assert_null
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_055
+    testpoint_ref: TP-IF-055
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, streaming]
+    note: "未登记 streamHandle 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aPollEvent（未登记 streamHandle）"
+        input: { streamHandle: 999999, timeoutMs: 100 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_056
+    testpoint_ref: TP-IF-056
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, streaming]
+    preconditions: ["streamHandle 已建立"]
+    steps:
+      - order: 1
+        action: "调用 a2aSendStreamingStop"
+        input: { streamHandle: "${fixture_stream_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_057
+    testpoint_ref: TP-IF-057
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, streaming]
+    note: "未登记 streamHandle 实测留痕"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aSendStreamingStop（未登记）"
+        input: { streamHandle: 999999 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_058
+    testpoint_ref: TP-IF-058
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client, card, echo]
+    preconditions: ["fixture_echo_server"]
+    steps:
+      - order: 1
+        action: "调用 a2aFetchAgentCard"
+        input: { baseUrl: "http://127.0.0.1:<echo_port>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "卡片可解析"
+          observable: "parsed 含 name/supportedInterfaces"
+          assert_fn: assert_card
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_059
+    testpoint_ref: TP-IF-059
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aFetchAgentCard（缺参）"
+        input: {}
+    expected:
+      return_error: { kind: structured, code: 120400 }
+      external:
+        - id: EXT-1
+          desc: "120400"
+          observable: "parsed.code == 120400"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_060
+    testpoint_ref: TP-IF-060
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, a2a-client]
+    note: "不可达 baseUrl 实测留痕（Q-07）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aFetchAgentCard（不可达）"
+        input: { baseUrl: "http://127.0.0.1:1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_061
+    testpoint_ref: TP-IF-061
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell", "fixture_events: echo 流事件数组"]
+    steps:
+      - order: 1
+        action: "调用 a2aMergeEvents"
+        input: { eventsJson: "${fixture_events}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "合并 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_062
+    testpoint_ref: TP-IF-062
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    note: "守卫外路径实测留痕（Q-05）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aMergeEvents（非法输入）"
+        input: { eventsJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_063
+    testpoint_ref: TP-IF-063
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_response: echo 响应 JSON"]
+    steps:
+      - order: 1
+        action: "调用 a2aFromA2aResponse"
+        input: { responseJson: "${fixture_response}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "转换 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_064
+    testpoint_ref: TP-IF-064
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aFromA2aResponse（坏 JSON）"
+        input: { responseJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_065
+    testpoint_ref: TP-IF-065
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_card: echo 卡 JSON"]
+    steps:
+      - order: 1
+        action: "调用 a2aResolveServiceBaseUrl"
+        input: { cardJson: "${fixture_card}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "基址非空串"
+          observable: "typeof ret == 'string' && ret.length > 0"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_066
+    testpoint_ref: TP-IF-066
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aResolveServiceBaseUrl（坏卡）"
+        input: { cardJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_067
+    testpoint_ref: TP-IF-067
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aNormalizeJsonRpcUrl（裸 baseUrl）"
+        input: { url: "http://127.0.0.1:9000" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "追加 /a2a/jsonrpc/"
+          observable: "ret.endsWith('/a2a/jsonrpc/')"
+          assert_fn: assert_suffix
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_068
+    testpoint_ref: TP-IF-068
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "已带路径归一实测留痕"
+    steps:
+      - order: 1
+        action: "a2aNormalizeJsonRpcUrl（已带路径）"
+        input: { url: "http://127.0.0.1:9000/a2a/jsonrpc/" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_069
+    testpoint_ref: TP-IF-069
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_card"]
+    steps:
+      - order: 1
+        action: "调用 a2aFromAgentCard"
+        input: { cardJson: "${fixture_card}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "转换 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_070
+    testpoint_ref: TP-IF-070
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aFromAgentCard（坏卡）"
+        input: { cardJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_071
+    testpoint_ref: TP-IF-071
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aBuildSendMessageRequest"
+        input: { inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "请求含 message.role/parts"
+          observable: "parsed.message.role 存在 && parsed.message.parts 存在"
+          assert_fn: assert_send_request
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_072
+    testpoint_ref: TP-IF-072
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer, contract-gap]
+    preconditions: ["fixture_arkts_shell"]
+    note: "底层 Q-02 缺口镜像留痕：空 inputs 构造的 message 形状"
+    steps:
+      - order: 1
+        action: "a2aBuildSendMessageRequest（空 inputs）"
+        input: { inputsJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录（message 形状留痕）"
+          observable: "record(parsed.message)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_073
+    testpoint_ref: TP-IF-073
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_message: 合法消息 JSON"]
+    steps:
+      - order: 1
+        action: "调用 a2aFromA2aMessage"
+        input: { messageJson: "${fixture_message}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "转换 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_074
+    testpoint_ref: TP-IF-074
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aFromA2aMessage（坏 JSON）"
+        input: { messageJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_075
+    testpoint_ref: TP-IF-075
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 a2aExtractTextFromParts"
+        input: { valueJson: '[{"text":"a"},{"text":"b"}]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "拼接文本含 a/b"
+          observable: "ret.includes('a') && ret.includes('b')"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_076
+    testpoint_ref: TP-IF-076
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aExtractTextFromParts（空数组）"
+        input: { valueJson: "[]" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空串"
+          observable: "ret == ''"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_A2A_IF_077
+    testpoint_ref: TP-IF-077
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, a2a-client, transformer]
+    note: "守卫外路径实测留痕（Q-05）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "a2aExtractTextFromParts（非法输入）"
+        input: { valueJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+# ===================================================================
+# R3 质检记录（由 testcase_review 填充，禁止人工编辑）
+# ===================================================================
+review_record:
+  review_id: ""
+  reviewed_at: ""
+  reviewed_by: ""
+  template_version: "1.5.2"
+  result: ""
+  summary: {}
+  rules_check: {}
+  closure_remarks: ""

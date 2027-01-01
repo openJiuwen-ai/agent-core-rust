@@ -1,0 +1,2789 @@
+# ============================================================
+# Test Case Bundle — NAPI Duplex 集群（duplexAgent/interaction/session/remoteAgentAccess）
+# design: openspec/tests/design/interface/napi_duplex.md (TSD_IF_NAPI_DUPLEX_20261117)
+# generated_by: inline (interface_test_design 内联生成，testcase_gen 检测到即跳过)
+# 执行环境: HarmonyOS 设备/模拟器 + ArkTS ohostest 测试壳（hdc 部署）
+# fixture: stub server（模型替身，簇②裁定沿用）+ echo server（remote 对跑）+ stream 运行中会话（session 帧间窗口）
+# 口径注记:
+#   - 三键信封（120100/120102/121000/121001/121202）
+#   - duplexAgentGetCard 未登记 → {} 非错误（Q-01）
+#   - remoteAgentAccessCreate 失败 → 0（Q-03 无错误信道）
+#   - session env/state 无损 JSON 文档、缺键 → "null" 串（Q-02）
+#   - 实测留痕用例 record 断言不预设码值；120500/120501/120502 实现内部条件留痕
+# ============================================================
+bundle_info:
+  bundle_id: TCB_IF_NAPI_DUPLEX_20261117
+  design_id: TSD_IF_NAPI_DUPLEX_20261117
+  category: interface
+  extend_of: ""
+  version: 1.0.0
+  generated_at: 2026-11-17
+  generated_by: inline
+  code_root: "src/tests/arkts/tests/if/napi_duplex/"
+
+testcases:
+
+  # ============== 域一 duplex 基座 (TP-IF-001~047) ==============
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_001
+    testpoint_ref: TP-IF-001
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, create]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentCreate（三参）"
+        input: { agentId: "dx-1", name: "双工Agent", description: "簇③" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 id"
+          observable: "ret == 'dx-1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_002
+    testpoint_ref: TP-IF-002
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, create]
+    preconditions: ["fixture_arkts_shell", "fixture_stub_server"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentCreate（四参含 config）"
+        input: { agentId: "dx-2", name: "双工2", description: "簇③", configJson: '{"react_config":{"model_provider":"OpenAI","api_base":"http://127.0.0.1:<stub_port>/v1","model_name":"stub","api_key":"stub"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 id"
+          observable: "ret == 'dx-2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_003
+    testpoint_ref: TP-IF-003
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, create]
+    preconditions: ["fixture_duplex: dx-1 已创建"]
+    note: "同 id 重复 create 实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentCreate（同 id 第二次）"
+        input: { agentId: "dx-1", name: "双工Agent", description: "簇③" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_004
+    testpoint_ref: TP-IF-004
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "缺参码族实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentCreate（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_005
+    testpoint_ref: TP-IF-005
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, configure]
+    preconditions: ["fixture_duplex: dx-1 已创建"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentConfigure"
+        input: { agentId: "dx-1", configJson: '{"max_iterations":3}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: '{"configured":true}'
+          observable: "parsed.configured == true"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_006
+    testpoint_ref: TP-IF-006
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, configure]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "duplexAgentConfigure（空对象）"
+        input: { agentId: "dx-1", configJson: "{}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: '{"configured":true}'
+          observable: "parsed.configured == true"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_007
+    testpoint_ref: TP-IF-007
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentConfigure（未登记 id）"
+        input: { agentId: "no-such-agent", configJson: "{}" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_008
+    testpoint_ref: TP-IF-008
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "duplexAgentConfigure（坏 JSON）"
+        input: { agentId: "dx-1", configJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_009
+    testpoint_ref: TP-IF-009
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_duplex: dx-1"]
+    note: "缺参码族实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentConfigure（缺参）"
+        input: { agentId: "dx-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_010
+    testpoint_ref: TP-IF-010
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, config]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentGetConfig"
+        input: { agentId: "dx-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "配置可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_011
+    testpoint_ref: TP-IF-011
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentGetConfig（未登记）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_012
+    testpoint_ref: TP-IF-012
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, card]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentGetCard"
+        input: { agentId: "dx-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "三键卡片"
+          observable: "parsed.id == 'dx-1' && parsed.name == '双工Agent' && parsed.description == '簇③'"
+          assert_fn: assert_card
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_013
+    testpoint_ref: TP-IF-013
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, non-fatal]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-01 分歧点：GetCard 未登记 → {} 非错误（逐方法形状表契约）"
+    steps:
+      - order: 1
+        action: "duplexAgentGetCard（未登记 id）"
+        input: { agentId: "no-such-agent" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回空对象（非错误信封）"
+          observable: "JSON.stringify(parsed) == '{}' && !(parsed.result_type == 'error')"
+          assert_fn: assert_empty_object
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_014
+    testpoint_ref: TP-IF-014
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "缺参码族实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentGetCard（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_015
+    testpoint_ref: TP-IF-015
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, tool]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentAddTool（全字段卡）"
+        input: { agentId: "dx-1", toolCardJson: '{"id":"dt1","name":"dxweather","description":"查天气","input_params":{"type":"object"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: '{"added":"dxweather"}'
+          observable: "parsed.added == 'dxweather'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_016
+    testpoint_ref: TP-IF-016
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, tool]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "duplexAgentAddTool（缺 id 回退）"
+        input: { agentId: "dx-1", toolCardJson: '{"name":"dxweather2","description":"x"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "added 回退 name"
+          observable: "parsed.added == 'dxweather2'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_017
+    testpoint_ref: TP-IF-017
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentAddTool（未登记 id）"
+        input: { agentId: "no-such-agent", toolCardJson: '{"id":"t","name":"w","description":"x"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_018
+    testpoint_ref: TP-IF-018
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "duplexAgentAddTool（坏卡 JSON）"
+        input: { agentId: "dx-1", toolCardJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_019
+    testpoint_ref: TP-IF-019
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, duplex, invoke, stub]
+    preconditions: ["fixture_duplex_stub: dx-2 已创建并 config 指向 stub"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentInvoke"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "归约 answer 形状"
+          observable: "parsed.result_type == 'answer' && parsed.output 非空"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_020
+    testpoint_ref: TP-IF-020
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, duplex, invoke]
+    preconditions: ["fixture_duplex_stub"]
+    steps:
+      - order: 1
+        action: "duplexAgentInvoke（conversationId 显式）"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}', conversationId: "dconv-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_021
+    testpoint_ref: TP-IF-021
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, duplex, invoke]
+    preconditions: ["fixture_duplex_stub"]
+    steps:
+      - order: 1
+        action: "duplexAgentInvoke（conversationId 缺省）"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂（core 生成）"
+          observable: "parsed.result_type == 'answer'"
+          assert_fn: assert_invoke_result
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_022
+    testpoint_ref: TP-IF-022
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentInvoke（未登记 id）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_023
+    testpoint_ref: TP-IF-023
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_duplex_stub"]
+    steps:
+      - order: 1
+        action: "duplexAgentInvoke（inputsJson 坏）"
+        input: { agentId: "dx-2", inputsJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_024
+    testpoint_ref: TP-IF-024
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_duplex_stub"]
+    note: "缺参码族实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentInvoke（缺参）"
+        input: { agentId: "dx-2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_025
+    testpoint_ref: TP-IF-025
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, stream, tsfn]
+    preconditions: ["fixture_duplex_stub"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentStream"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}', conversationId: "dconv-s", onChunk: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: 'started 形状'
+          observable: "parsed.result_type == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_026
+    testpoint_ref: TP-IF-026
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, duplex, stream, tsfn]
+    preconditions: ["fixture_duplex_stub"]
+    steps:
+      - order: 1
+        action: "duplexAgentStream 并收集帧至终帧"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}', conversationId: "dconv-s2", onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "末帧 stream_end 且 payload=='{}'"
+          observable: "last.type == 'stream_end'"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_027
+    testpoint_ref: TP-IF-027
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, duplex, stream, tsfn]
+    preconditions: ["fixture_duplex_stub"]
+    steps:
+      - order: 1
+        action: "duplexAgentStream 逐帧 parse"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}', conversationId: "dconv-s3", onChunk: "<parse 回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "每帧 payload 可 parse"
+          observable: "all frames parse"
+          assert_fn: assert_parse_all
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_028
+    testpoint_ref: TP-IF-028
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, duplex, stream, fault]
+    preconditions: ["fixture_error_executor: 错误注入执行器装配（duplex 执行链）"]
+    note: "Q-04：失败终帧 ('stream_end',{code,message,result_type:error})"
+    steps:
+      - order: 1
+        action: "错误注入后 duplexAgentStream"
+        input: { agentId: "<error agent>", inputsJson: '{"query":"hi"}', conversationId: "dconv-e", onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "终帧 payload 为 error 信封"
+          observable: "last.type == 'stream_end' && last.payload.result_type == 'error'"
+          assert_fn: assert_stream_error_end
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_029
+    testpoint_ref: TP-IF-029
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, stream, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentStream（未登记 id，同步臂）"
+        input: { agentId: "no-such-agent", inputsJson: '{"query":"hi"}', conversationId: "c", onChunk: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120100 }
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_030
+    testpoint_ref: TP-IF-030
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, stream]
+    preconditions: ["fixture_duplex_stub"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentStream（缺 onChunk）"
+        input: { agentId: "dx-2", inputsJson: '{"query":"hi"}', conversationId: "c" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_031
+    testpoint_ref: TP-IF-031
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, session]
+    preconditions: ["fixture_duplex: dx-1", "live_session: 运行中会话（fixture_stream live）"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentReleaseSession"
+        input: { agentId: "dx-1", sessionId: "s-live" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_032
+    testpoint_ref: TP-IF-032
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, session, idempotence]
+    preconditions: ["fixture_duplex: dx-1"]
+    steps:
+      - order: 1
+        action: "duplexAgentReleaseSession 二次（幂等）"
+        input: { agentId: "dx-1", sessionId: "s-live" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（幂等）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_033
+    testpoint_ref: TP-IF-033
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, session, idempotence]
+    preconditions: ["fixture_arkts_shell"]
+    note: "形状表契约：ReleaseSession 未登记 id 幂等 void"
+    steps:
+      - order: 1
+        action: "duplexAgentReleaseSession（未登记 agent）"
+        input: { agentId: "no-such-agent", sessionId: "s" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "void（幂等非错误）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_034
+    testpoint_ref: TP-IF-034
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, list]
+    preconditions: ["fixture_fresh_registry: 全新注册表进程态"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentList（空）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空数组"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_035
+    testpoint_ref: TP-IF-035
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, list]
+    preconditions: ["fixture_duplex: dx-1/dx-2 已创建"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentList"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "2 项且含 id/name/description"
+          observable: "ret.length == 2 && ret[0].id 非空"
+          assert_fn: assert_list_shape
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_036
+    testpoint_ref: TP-IF-036
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, destroy]
+    preconditions: ["fixture_duplex: dx-destroy 已创建"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentDestroy"
+        input: { agentId: "dx-destroy" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_037
+    testpoint_ref: TP-IF-037
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, destroy, idempotence]
+    preconditions: ["fixture_duplex: dx-destroy 已销毁（IF_036）"]
+    steps:
+      - order: 1
+        action: "duplexAgentDestroy 二次（幂等）"
+        input: { agentId: "dx-destroy" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（幂等）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_038
+    testpoint_ref: TP-IF-038
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, destroy]
+    preconditions: ["fixture_duplex: dx-destroy2 已创建"]
+    steps:
+      - order: 1
+        action: "duplexAgentDestroy"
+        input: { agentId: "dx-destroy2" }
+      - order: 2
+        action: "duplexAgentInvoke 验证不可用"
+        input: { agentId: "dx-destroy2", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120100"
+          observable: "parsed2.code == 120100"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_039
+    testpoint_ref: TP-IF-039
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, emitter]
+    preconditions: ["fixture_fresh_stream_bridge: 未 set handler 进程态"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentHasEmitter（初始）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_040
+    testpoint_ref: TP-IF-040
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, emitter]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetLivePushHandler（set）"
+        input: { handler: "<回调>" }
+      - order: 2
+        action: "duplexAgentHasEmitter 探测"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_041
+    testpoint_ref: TP-IF-041
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, emitter]
+    preconditions: ["handler 已 set（IF_040）"]
+    note: "Q-08：省略=清除，OwnedTsfn 守卫释放"
+    steps:
+      - order: 1
+        action: "duplexAgentSetLivePushHandler（省略=清除）"
+        input: {}
+      - order: 2
+        action: "duplexAgentHasEmitter 探测"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0（清除后归零）"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_042
+    testpoint_ref: TP-IF-042
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentSetLivePushHandler"
+        input: { handler: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_043
+    testpoint_ref: TP-IF-043
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["handler 已 set"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetLivePushHandler（省略清除）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（清除）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_044
+    testpoint_ref: TP-IF-044
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, host-event]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentForwardHostEvent"
+        input: { eventJson: '{"type":"user_event"}', toolName: "demo" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_045
+    testpoint_ref: TP-IF-045
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentForwardHostEvent（坏 JSON）"
+        input: { eventJson: "bad", toolName: "demo" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_046
+    testpoint_ref: TP-IF-046
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, final-output]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentFlushFinalOutput"
+        input: { resultJson: '{"output":"final"}', toolName: "demo" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_047
+    testpoint_ref: TP-IF-047
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentFlushFinalOutput（坏 JSON）"
+        input: { resultJson: "bad", toolName: "demo" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  # ============== 域二 interaction (TP-IF-048~099) ==============
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_048
+    testpoint_ref: TP-IF-048
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentSetGatedReleaseTimeoutMs"
+        input: { ms: 5000 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_049
+    testpoint_ref: TP-IF-049
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "0/负数边界实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentSetGatedReleaseTimeoutMs（ms=0 与 -1）"
+        input: { ms: 0 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_050
+    testpoint_ref: TP-IF-050
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-05 已核证形状：{callId 必填非空 + 可选四字段}"
+    steps:
+      - order: 1
+        action: "调用 duplexAgentParkGatedToolCall"
+        input: { sessionId: "g-s1", callJson: '{"callId":"gc-1","toolName":"demo_tool","argumentsJson":"{}"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（park 成功）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_051
+    testpoint_ref: TP-IF-051
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-1 已 park（IF_050）"]
+    steps:
+      - order: 1
+        action: "park"
+        input: { sessionId: "g-s1", callJson: '{"callId":"gc-1","toolName":"demo_tool"}' }
+      - order: 2
+        action: "duplexAgentIsGatedToolCall 谓词"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "谓词 1（登记生效）"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_052
+    testpoint_ref: TP-IF-052
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-05：registry park 强制 callId 非空"
+    steps:
+      - order: 1
+        action: "duplexAgentParkGatedToolCall（callId 空串）"
+        input: { sessionId: "g-s1", callJson: '{"callId":""}' }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_053
+    testpoint_ref: TP-IF-053
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentParkGatedToolCall（坏 JSON）"
+        input: { sessionId: "g-s1", callJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_054
+    testpoint_ref: TP-IF-054
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-1 已 park"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentApproveGatedToolCall"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（批准）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_055
+    testpoint_ref: TP-IF-055
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-1 已 park"]
+    steps:
+      - order: 1
+        action: "duplexAgentApproveGatedToolCall"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+      - order: 2
+        action: "duplexAgentIsGatedToolCallApproved 谓词"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "谓词 1（waiting→approved）"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_056
+    testpoint_ref: TP-IF-056
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentApproveGatedToolCall（未登记 callId）"
+        input: { sessionId: "g-s1", callId: "no-such-call" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_057
+    testpoint_ref: TP-IF-057
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-1 已 park"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentMarkGatedToolCallBackground"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_058
+    testpoint_ref: TP-IF-058
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentMarkGatedToolCallBackground（未登记 callId）"
+        input: { sessionId: "g-s1", callId: "no-such-call" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_059
+    testpoint_ref: TP-IF-059
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-1 已 park 且 approve"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentCompleteGatedToolCall"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（完成）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_060
+    testpoint_ref: TP-IF-060
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-1 完整生命周期"]
+    note: "CanExecute 生命周期联动实测口径留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentCanExecuteGatedToolCall"
+        input: { sessionId: "g-s1", callId: "gc-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_061
+    testpoint_ref: TP-IF-061
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-2 已 park（toolName/argumentsJson 完整）"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentGetGatedToolCall"
+        input: { sessionId: "g-s1", callId: "gc-2" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "JSON 往返一致"
+          observable: "parsed.callId == 'gc-2' && parsed.toolName == 'demo_tool'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_062
+    testpoint_ref: TP-IF-062
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentGetGatedToolCall（未登记 callId）"
+        input: { sessionId: "g-s1", callId: "no-such-call" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_063
+    testpoint_ref: TP-IF-063
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-3/gc-4 已 park"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentListResumableGatedToolCalls"
+        input: { sessionId: "g-s1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "列表 2 项"
+          observable: "ret.length == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_064
+    testpoint_ref: TP-IF-064
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentListResumableGatedToolCalls（无登记会话）"
+        input: { sessionId: "g-empty" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空列表"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_065
+    testpoint_ref: TP-IF-065
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-5 已 park"]
+    steps:
+      - order: 1
+        action: "park"
+        input: { sessionId: "g-s2", callJson: '{"callId":"gc-5","toolName":"t"}' }
+      - order: 2
+        action: "duplexAgentIsGatedToolCall"
+        input: { sessionId: "g-s2", callId: "gc-5" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_066
+    testpoint_ref: TP-IF-066
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentIsGatedToolCall（未登记）"
+        input: { sessionId: "g-s2", callId: "no-such-call" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_067
+    testpoint_ref: TP-IF-067
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-6 已 park"]
+    steps:
+      - order: 1
+        action: "park"
+        input: { sessionId: "g-s2", callJson: '{"callId":"gc-6","toolName":"t"}' }
+      - order: 2
+        action: "duplexAgentIsGatedToolCallWaiting"
+        input: { sessionId: "g-s2", callId: "gc-6" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1（waiting）"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_068
+    testpoint_ref: TP-IF-068
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-6 已 park（IF_067）"]
+    steps:
+      - order: 1
+        action: "approve"
+        input: { sessionId: "g-s2", callId: "gc-6" }
+      - order: 2
+        action: "duplexAgentIsGatedToolCallWaiting"
+        input: { sessionId: "g-s2", callId: "gc-6" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0（approve 后非 waiting）"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_069
+    testpoint_ref: TP-IF-069
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-6 已 approve（IF_068）"]
+    steps:
+      - order: 1
+        action: "duplexAgentIsGatedToolCallApproved"
+        input: { sessionId: "g-s2", callId: "gc-6" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1（approved）"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_070
+    testpoint_ref: TP-IF-070
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-7 仅 park 未批"]
+    steps:
+      - order: 1
+        action: "duplexAgentIsGatedToolCallApproved（未批）"
+        input: { sessionId: "g-s2", callId: "gc-7" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_071
+    testpoint_ref: TP-IF-071
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-8 完整生命周期"]
+    note: "生命周期后 CanExecute 实测口径留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentCanExecuteGatedToolCall（生命周期后）"
+        input: { sessionId: "g-s2", callId: "gc-8" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_072
+    testpoint_ref: TP-IF-072
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentCanExecuteGatedToolCall（未登记）"
+        input: { sessionId: "g-s2", callId: "no-such-call" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_073
+    testpoint_ref: TP-IF-073
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "park（携带 hostTaskId）"
+        input: { sessionId: "g-s3", callJson: '{"callId":"gc-9","toolName":"t","hostTaskId":"host-1"}' }
+      - order: 2
+        action: "duplexAgentHasGatedWaitingForHost"
+        input: { sessionId: "g-s3", hostTaskId: "host-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_074
+    testpoint_ref: TP-IF-074
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentHasGatedWaitingForHost（无）"
+        input: { sessionId: "g-s3", hostTaskId: "no-such-host" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_075
+    testpoint_ref: TP-IF-075
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-9 已 park 携带 host-1（IF_073）"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentListGatedWaitingForHost"
+        input: { sessionId: "g-s3", hostTaskId: "host-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "列表含 gc-9"
+          observable: "JSON.stringify(ret).includes('gc-9')"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_076
+    testpoint_ref: TP-IF-076
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentListGatedWaitingForHost（无）"
+        input: { sessionId: "g-s3", hostTaskId: "no-such-host" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空列表"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_077
+    testpoint_ref: TP-IF-077
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-9 已 park 携带 host-1 且 approve"]
+    steps:
+      - order: 1
+        action: "approve"
+        input: { sessionId: "g-s3", callId: "gc-9" }
+      - order: 2
+        action: "duplexAgentListGatedApprovedForHost"
+        input: { sessionId: "g-s3", hostTaskId: "host-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "列表含 gc-9"
+          observable: "JSON.stringify(ret2).includes('gc-9')"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_078
+    testpoint_ref: TP-IF-078
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentListGatedApprovedForHost（无）"
+        input: { sessionId: "g-s3", hostTaskId: "no-such-host" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空列表"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_079
+    testpoint_ref: TP-IF-079
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-10 已 park"]
+    steps:
+      - order: 1
+        action: "park"
+        input: { sessionId: "g-s4", callJson: '{"callId":"gc-10","toolName":"t"}' }
+      - order: 2
+        action: "duplexAgentIsGatedToolCall（清前）"
+        input: { sessionId: "g-s4", callId: "gc-10" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1（清前）"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_080
+    testpoint_ref: TP-IF-080
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, gated]
+    preconditions: ["gc-10 已 park（IF_079）"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentClearGatedSession"
+        input: { sessionId: "g-s4" }
+      - order: 2
+        action: "duplexAgentIsGatedToolCall（清后）"
+        input: { sessionId: "g-s4", callId: "gc-10" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0（清后）"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_081
+    testpoint_ref: TP-IF-081
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, deferred]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentSetDeferredHandoffTimeoutSeconds"
+        input: { seconds: 30 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_082
+    testpoint_ref: TP-IF-082
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, deferred, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "负数边界实测留痕"
+    steps:
+      - order: 1
+        action: "duplexAgentSetDeferredHandoffTimeoutSeconds（负数）"
+        input: { seconds: -1 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_083
+    testpoint_ref: TP-IF-083
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, deferred]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentGetDeferredHandoffTimeoutSeconds（默认）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "number"
+          observable: "typeof ret == 'number'"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_084
+    testpoint_ref: TP-IF-084
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, deferred]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetDeferredHandoffTimeoutSeconds"
+        input: { seconds: 45 }
+      - order: 2
+        action: "duplexAgentGetDeferredHandoffTimeoutSeconds"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "45（set 后一致）"
+          observable: "ret2 == 45"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_085
+    testpoint_ref: TP-IF-085
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentSetRemoteA2aCancelHandler"
+        input: { handler: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_086
+    testpoint_ref: TP-IF-086
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["handler 已 set"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetRemoteA2aCancelHandler（省略清除）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（清除）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_087
+    testpoint_ref: TP-IF-087
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentSetReplyIdBindHandler"
+        input: { handler: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_088
+    testpoint_ref: TP-IF-088
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["handler 已 set"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetReplyIdBindHandler（省略清除）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（清除）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_089
+    testpoint_ref: TP-IF-089
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentSetStreamTaskBindHandler"
+        input: { handler: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_090
+    testpoint_ref: TP-IF-090
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, handler]
+    preconditions: ["handler 已 set"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetStreamTaskBindHandler（省略清除）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（清除）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_091
+    testpoint_ref: TP-IF-091
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, policy]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentResolveToolExposurePolicy"
+        input: { policyJson: '{"mode":"allowlist","tools":["demo_tool"]}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "解析结果可读"
+          observable: "record(ret)（形状实测留痕）"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_092
+    testpoint_ref: TP-IF-092
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, policy, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentResolveToolExposurePolicy（坏 JSON）"
+        input: { policyJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120102 }
+      external:
+        - id: EXT-1
+          desc: "120102"
+          observable: "parsed.code == 120102"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_093
+    testpoint_ref: TP-IF-093
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentCancelAsyncTask（未知 taskId）"
+        input: { mcpTaskId: "no-such-task" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0（total 谓词）"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_094
+    testpoint_ref: TP-IF-094
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_mcp_async_ctx: McpAsyncTaskContext 已注册（形状占位 Q-07，实测核定）"]
+    note: "Q-07：注册上下文形状占位"
+    steps:
+      - order: 1
+        action: "duplexAgentCancelAsyncTask（注册后）"
+        input: { mcpTaskId: "<注册 taskId>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_095
+    testpoint_ref: TP-IF-095
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 duplexAgentResolveAsyncTaskProgress（未知）"
+        input: { mcpTaskId: "no-such-task" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空/null 形状（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_096
+    testpoint_ref: TP-IF-096
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_mcp_async_ctx"]
+    note: "Q-07：注册后进度形状占位"
+    steps:
+      - order: 1
+        action: "duplexAgentResolveAsyncTaskProgress（注册后）"
+        input: { mcpTaskId: "<注册 taskId>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "进度 JSON（形状实测留痕）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_097
+    testpoint_ref: TP-IF-097
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-07：调用形态占位"
+    steps:
+      - order: 1
+        action: "调用 duplexAgentEmitAsyncTaskProgressSettled"
+        input: { mcpTaskId: "no-such-task", stage: "settled" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_098
+    testpoint_ref: TP-IF-098
+    priority: P2
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_mcp_async_ctx"]
+    note: "Q-07：绑定谓词占位"
+    steps:
+      - order: 1
+        action: "duplexAgentSetAsyncTaskDelegationId（注册后）"
+        input: { mcpTaskId: "<注册 taskId>", a2aTaskId: "a2a-bind-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_099
+    testpoint_ref: TP-IF-099
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, duplex, async-task]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "duplexAgentSetAsyncTaskDelegationId（未知 taskId）"
+        input: { mcpTaskId: "no-such-task", a2aTaskId: "a2a-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0（total 谓词）"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  # ============== 域三 session (TP-IF-100~116，live 会话 fixture) ==============
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_100
+    testpoint_ref: TP-IF-100
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session]
+    preconditions: ["fixture_live_session: duplexAgentStream 运行中会话（Q-06 帧间窗口）"]
+    steps:
+      - order: 1
+        action: "调用 sessionWriteStream"
+        input: { sessionId: "<live session id>", dataJson: '{"type":"controller_output","payload":{"text":"注入帧"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂（非错误信封）"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_101
+    testpoint_ref: TP-IF-101
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "sessionWriteStream（未知 sessionId）"
+        input: { sessionId: "no-such-session", dataJson: '{"type":"x"}' }
+    expected:
+      return_error: { kind: structured, code: 121000 }
+      external:
+        - id: EXT-1
+          desc: "121000"
+          observable: "parsed.code == 121000"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_102
+    testpoint_ref: TP-IF-102
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "sessionWriteStream（dataJson 非 OutputSchema 形状）"
+        input: { sessionId: "<live session id>", dataJson: '{"bad":1}' }
+    expected:
+      return_error: { kind: structured, code: 121001 }
+      external:
+        - id: EXT-1
+          desc: "121001"
+          observable: "parsed.code == 121001"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_103
+    testpoint_ref: TP-IF-103
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "payload_error 已核证：空 sessionId→121001"
+    steps:
+      - order: 1
+        action: "sessionWriteStream（sessionId=''）"
+        input: { sessionId: "", dataJson: '{"type":"x"}' }
+    expected:
+      return_error: { kind: structured, code: 121001 }
+      external:
+        - id: EXT-1
+          desc: "121001"
+          observable: "parsed.code == 121001"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_104
+    testpoint_ref: TP-IF-104
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "sessionUpdateState 写入 env 键（经 state 桥）或宿主已写 env"
+        input: { sessionId: "<live session id>", stateJson: '{"env_demo":"hello"}' }
+      - order: 2
+        action: "sessionGetEnv 读回"
+        input: { sessionId: "<live session id>", key: "env_demo" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回一致（JSON 文档）"
+          observable: "ret2 == 'hello'（JSON string）"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_105
+    testpoint_ref: TP-IF-105
+    priority: P0
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session, boundary]
+    preconditions: ["fixture_live_session"]
+    note: "Q-02/SPEC-007：缺键返回字符串 'null'"
+    steps:
+      - order: 1
+        action: "sessionGetEnv（缺键）"
+        input: { sessionId: "<live session id>", key: "no-such-env-key" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'null' 字符串"
+          observable: "ret == 'null'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_106
+    testpoint_ref: TP-IF-106
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session]
+    preconditions: ["fixture_live_session", "env 数字键已写"]
+    note: "Q-02：数字值保持 JSON number（无损，与 jni raw string 分歧）"
+    steps:
+      - order: 1
+        action: "sessionGetEnv（数字值键）"
+        input: { sessionId: "<live session id>", key: "<数字 env 键>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "JSON.parse 后为 number"
+          observable: "typeof JSON.parse(ret) == 'number'"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_107
+    testpoint_ref: TP-IF-107
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "sessionGetEnv（未知 sessionId）"
+        input: { sessionId: "no-such-session", key: "k" }
+    expected:
+      return_error: { kind: structured, code: 121000 }
+      external:
+        - id: EXT-1
+          desc: "121000"
+          observable: "parsed.code == 121000"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_108
+    testpoint_ref: TP-IF-108
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_live_session"]
+    note: "payload_error 已核证：空 key→121001"
+    steps:
+      - order: 1
+        action: "sessionGetEnv（key=''）"
+        input: { sessionId: "<live session id>", key: "" }
+    expected:
+      return_error: { kind: structured, code: 121001 }
+      external:
+        - id: EXT-1
+          desc: "121001"
+          observable: "parsed.code == 121001"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_109
+    testpoint_ref: TP-IF-109
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "sessionUpdateState 写 state 键"
+        input: { sessionId: "<live session id>", stateJson: '{"state_demo":{"v":1}}' }
+      - order: 2
+        action: "sessionGetState 读回"
+        input: { sessionId: "<live session id>", key: "state_demo" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "读回一致"
+          observable: "JSON.parse(ret2).v == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_110
+    testpoint_ref: TP-IF-110
+    priority: P1
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session, boundary]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "sessionGetState（缺键）"
+        input: { sessionId: "<live session id>", key: "no-such-state-key" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 'null' 字符串"
+          observable: "ret == 'null'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_111
+    testpoint_ref: TP-IF-111
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "sessionGetState（未知 sessionId）"
+        input: { sessionId: "no-such-session", key: "k" }
+    expected:
+      return_error: { kind: structured, code: 121000 }
+      external:
+        - id: EXT-1
+          desc: "121000"
+          observable: "parsed.code == 121000"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_112
+    testpoint_ref: TP-IF-112
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "sessionUpdateState"
+        input: { sessionId: "<live session id>", stateJson: '{"merge_demo":"v1"}' }
+      - order: 2
+        action: "sessionGetState 验证"
+        input: { sessionId: "<live session id>", key: "merge_demo" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "合并写读一致"
+          observable: "ret2 == 'v1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_113
+    testpoint_ref: TP-IF-113
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "sessionUpdateState（非对象 stateJson）"
+        input: { sessionId: "<live session id>", stateJson: "[]" }
+    expected:
+      return_error: { kind: structured, code: 121001 }
+      external:
+        - id: EXT-1
+          desc: "121001（非空对象约束）"
+          observable: "parsed.code == 121001"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_114
+    testpoint_ref: TP-IF-114
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "sessionUpdateState（未知 sessionId）"
+        input: { sessionId: "no-such-session", stateJson: '{"k":"v"}' }
+    expected:
+      return_error: { kind: structured, code: 121000 }
+      external:
+        - id: EXT-1
+          desc: "121000"
+          observable: "parsed.code == 121000"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_115
+    testpoint_ref: TP-IF-115
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, session]
+    preconditions: ["fixture_live_session"]
+    steps:
+      - order: 1
+        action: "调用 sessionMarkSuperseded"
+        input: { sessionId: "<live session id>", hostTaskId: "host-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_116
+    testpoint_ref: TP-IF-116
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, session]
+    note: "total 函数：可选参缺省亦 void（无 payload 错误臂）"
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "sessionMarkSuperseded（可选缺省）"
+        input: { sessionId: "any-session" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined（total）"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  # ============== 域四 remoteAgentAccess (TP-IF-117~132，echo server 对跑) ==============
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_117
+    testpoint_ref: TP-IF-117
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, create, echo]
+    preconditions: ["fixture_echo_server: 本仓 a2a echo server 已启动（lf_axum_server）"]
+    steps:
+      - order: 1
+        action: "调用 remoteAgentAccessCreate"
+        input: { agentId: "remote-echo", streamingEnabled: false, clientConfigJson: '{"url":"http://127.0.0.1:<echo_port>/a2a/jsonrpc/","protocol":"a2a"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_118
+    testpoint_ref: TP-IF-118
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, create]
+    preconditions: ["fixture_echo_server"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessCreate（streamingEnabled=true）"
+        input: { agentId: "remote-echo-s", streamingEnabled: true, clientConfigJson: '{"url":"http://127.0.0.1:<echo_port>/a2a/jsonrpc/","protocol":"a2a"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_119
+    testpoint_ref: TP-IF-119
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, no-error-channel]
+    preconditions: ["fixture_arkts_shell"]
+    note: "Q-03/SPEC-006：create 失败→句柄 0（无错误信道）"
+    steps:
+      - order: 1
+        action: "remoteAgentAccessCreate（坏 clientConfigJson）"
+        input: { agentId: "remote-bad", streamingEnabled: false, clientConfigJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "返回 0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_120
+    testpoint_ref: TP-IF-120
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, boundary]
+    preconditions: ["fixture_arkts_shell"]
+    note: "baseUrl 不可达 create 行为实测留痕"
+    steps:
+      - order: 1
+        action: "remoteAgentAccessCreate（baseUrl 不可达）"
+        input: { agentId: "remote-unreach", streamingEnabled: false, clientConfigJson: '{"url":"http://127.0.0.1:1/a2a/jsonrpc/"}', baseUrl: "http://127.0.0.1:1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_121
+    testpoint_ref: TP-IF-121
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, remote, invoke, echo]
+    preconditions: ["fixture_echo_server", "fixture_remote_handle: 句柄已建（IF_117）"]
+    steps:
+      - order: 1
+        action: "调用 remoteAgentAccessInvoke"
+        input: { handle: "${fixture_remote_handle}", inputsJson: '{"query":"hello"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "ok 形状"
+          observable: "parsed.result_type == 'ok'"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_122
+    testpoint_ref: TP-IF-122
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, remote, invoke]
+    preconditions: ["fixture_remote_handle"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessInvoke（timeoutSeconds 显式）"
+        input: { handle: "${fixture_remote_handle}", inputsJson: '{"query":"hello"}', timeoutSeconds: 10 }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "Ok 臂"
+          observable: "parsed.result_type == 'ok'"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_123
+    testpoint_ref: TP-IF-123
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessInvoke（未登记 handle）"
+        input: { handle: 999999, inputsJson: '{"query":"hi"}' }
+    expected:
+      return_error: { kind: structured, code: 121202 }
+      external:
+        - id: EXT-1
+          desc: "121202"
+          observable: "parsed.code == 121202"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_124
+    testpoint_ref: TP-IF-124
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote]
+    preconditions: ["fixture_remote_handle"]
+    note: "守卫外路径实测留痕"
+    steps:
+      - order: 1
+        action: "remoteAgentAccessInvoke（inputsJson 坏）"
+        input: { handle: "${fixture_remote_handle}", inputsJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_125
+    testpoint_ref: TP-IF-125
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, remote, streaming, echo]
+    preconditions: ["fixture_echo_server", "fixture_remote_handle_s: streaming 句柄已建（IF_118）"]
+    steps:
+      - order: 1
+        action: "调用 remoteAgentAccessInvokeStreaming 并收帧"
+        input: { handle: "${fixture_remote_handle_s}", inputsJson: '{"query":"hello"}', onFrame: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "started ack + 终帧 stream_end envelope"
+          observable: "ack.result_type == 'started' && last frame result_type == 'stream_end'"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_126
+    testpoint_ref: TP-IF-126
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessInvokeStreaming（未登记 handle）"
+        input: { handle: 999999, inputsJson: '{"query":"hi"}', onFrame: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 121202 }
+      external:
+        - id: EXT-1
+          desc: "121202"
+          observable: "parsed.code == 121202"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_127
+    testpoint_ref: TP-IF-127
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, remote]
+    preconditions: ["fixture_echo_server", "fixture_remote_handle"]
+    note: "echo 即时完成任务取消结果 1/0 实测留痕"
+    steps:
+      - order: 1
+        action: "调用 remoteAgentAccessCancel"
+        input: { handle: "${fixture_remote_handle}", taskId: "<echo 任务 id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0/1（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_128
+    testpoint_ref: TP-IF-128
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessCancel（未登记 handle）"
+        input: { handle: 999999, taskId: "t" }
+    expected:
+      return_error: { kind: structured, code: 121202 }
+      external:
+        - id: EXT-1
+          desc: "121202"
+          observable: "parsed.code == 121202"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_129
+    testpoint_ref: TP-IF-129
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote]
+    preconditions: ["fixture_remote_handle"]
+    steps:
+      - order: 1
+        action: "调用 remoteAgentAccessStop"
+        input: { handle: "${fixture_remote_handle}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_130
+    testpoint_ref: TP-IF-130
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessStop（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 121202 }
+      external:
+        - id: EXT-1
+          desc: "121202"
+          observable: "parsed.code == 121202"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_131
+    testpoint_ref: TP-IF-131
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, destroy]
+    preconditions: ["fixture_remote_handle_d: 句柄已建"]
+    steps:
+      - order: 1
+        action: "调用 remoteAgentAccessDestroy"
+        input: { handle: "${fixture_remote_handle_d}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_DUPLEX_IF_132
+    testpoint_ref: TP-IF-132
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, remote, destroy]
+    preconditions: ["fixture_remote_handle_d 已销毁（IF_131）"]
+    steps:
+      - order: 1
+        action: "remoteAgentAccessDestroy"
+        input: { handle: "${fixture_remote_handle_d}" }
+      - order: 2
+        action: "remoteAgentAccessInvoke 验证不可用"
+        input: { handle: "${fixture_remote_handle_d}", inputsJson: '{"query":"hi"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "121202（销毁后不可用）"
+          observable: "parsed2.code == 121202"
+          assert_fn: assert_error_json
+      side_effects: []
+
+# ===================================================================
+# R3 质检记录（由 testcase_review 填充，禁止人工编辑）
+# ===================================================================
+review_record:
+  review_id: ""
+  reviewed_at: ""
+  reviewed_by: ""
+  template_version: "1.5.2"
+  result: ""
+  summary: {}
+  rules_check: {}
+  closure_remarks: ""

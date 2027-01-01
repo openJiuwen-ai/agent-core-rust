@@ -1,0 +1,7702 @@
+[
+{
+"id": "PCK-999",
+"tc": "TC_IF_NAPI_PCHK_IF_999",
+"iface": "kvConnect",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1060",
+"tc": "TC_IF_NAPI_PCHK_IF_1060",
+"iface": "kvConnect",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1061",
+"tc": "TC_IF_NAPI_PCHK_IF_1061",
+"iface": "kvConnect",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-122",
+"tc": "TC_IF_NAPI_PCHK_IF_122",
+"iface": "kvDispose",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-362",
+"tc": "TC_IF_NAPI_PCHK_IF_362",
+"iface": "kvDispose",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-840",
+"tc": "TC_IF_NAPI_PCHK_IF_840",
+"iface": "kvDispose",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-982",
+"tc": "TC_IF_NAPI_PCHK_IF_982",
+"iface": "kvDispose",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-127",
+"tc": "TC_IF_NAPI_PCHK_IF_127",
+"iface": "kvPut",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-367",
+"tc": "TC_IF_NAPI_PCHK_IF_367",
+"iface": "kvPut",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-546",
+"tc": "TC_IF_NAPI_PCHK_IF_546",
+"iface": "kvPut",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-729",
+"tc": "TC_IF_NAPI_PCHK_IF_729",
+"iface": "kvPut",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-845",
+"tc": "TC_IF_NAPI_PCHK_IF_845",
+"iface": "kvPut",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1001",
+"tc": "TC_IF_NAPI_PCHK_IF_1001",
+"iface": "kvPut",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1008",
+"tc": "TC_IF_NAPI_PCHK_IF_1008",
+"iface": "kvPut",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-1014",
+"tc": "TC_IF_NAPI_PCHK_IF_1014",
+"iface": "kvPut",
+"mode": "enc",
+"skip": ""
+},
+{
+"id": "PCK-1048",
+"tc": "TC_IF_NAPI_PCHK_IF_1048",
+"iface": "kvPut",
+"mode": "errcode",
+"skip": ""
+},
+{
+"id": "PCK-1054",
+"tc": "TC_IF_NAPI_PCHK_IF_1054",
+"iface": "kvPut",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "PCK-1057",
+"tc": "TC_IF_NAPI_PCHK_IF_1057",
+"iface": "kvPut",
+"mode": "concurrent",
+"skip": ""
+},
+{
+"id": "PCK-1062",
+"tc": "TC_IF_NAPI_PCHK_IF_1062",
+"iface": "kvPut",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1063",
+"tc": "TC_IF_NAPI_PCHK_IF_1063",
+"iface": "kvPut",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-124",
+"tc": "TC_IF_NAPI_PCHK_IF_124",
+"iface": "kvGet",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-364",
+"tc": "TC_IF_NAPI_PCHK_IF_364",
+"iface": "kvGet",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-543",
+"tc": "TC_IF_NAPI_PCHK_IF_543",
+"iface": "kvGet",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-726",
+"tc": "TC_IF_NAPI_PCHK_IF_726",
+"iface": "kvGet",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-842",
+"tc": "TC_IF_NAPI_PCHK_IF_842",
+"iface": "kvGet",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1013",
+"tc": "TC_IF_NAPI_PCHK_IF_1013",
+"iface": "kvGet",
+"mode": "enc",
+"skip": ""
+},
+{
+"id": "PCK-123",
+"tc": "TC_IF_NAPI_PCHK_IF_123",
+"iface": "kvExists",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-363",
+"tc": "TC_IF_NAPI_PCHK_IF_363",
+"iface": "kvExists",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-542",
+"tc": "TC_IF_NAPI_PCHK_IF_542",
+"iface": "kvExists",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-725",
+"tc": "TC_IF_NAPI_PCHK_IF_725",
+"iface": "kvExists",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-841",
+"tc": "TC_IF_NAPI_PCHK_IF_841",
+"iface": "kvExists",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1012",
+"tc": "TC_IF_NAPI_PCHK_IF_1012",
+"iface": "kvExists",
+"mode": "enc",
+"skip": ""
+},
+{
+"id": "PCK-119",
+"tc": "TC_IF_NAPI_PCHK_IF_119",
+"iface": "kvDelete",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-359",
+"tc": "TC_IF_NAPI_PCHK_IF_359",
+"iface": "kvDelete",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-539",
+"tc": "TC_IF_NAPI_PCHK_IF_539",
+"iface": "kvDelete",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-722",
+"tc": "TC_IF_NAPI_PCHK_IF_722",
+"iface": "kvDelete",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-837",
+"tc": "TC_IF_NAPI_PCHK_IF_837",
+"iface": "kvDelete",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-128",
+"tc": "TC_IF_NAPI_PCHK_IF_128",
+"iface": "kvSetExclusive",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-368",
+"tc": "TC_IF_NAPI_PCHK_IF_368",
+"iface": "kvSetExclusive",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-547",
+"tc": "TC_IF_NAPI_PCHK_IF_547",
+"iface": "kvSetExclusive",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-730",
+"tc": "TC_IF_NAPI_PCHK_IF_730",
+"iface": "kvSetExclusive",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-846",
+"tc": "TC_IF_NAPI_PCHK_IF_846",
+"iface": "kvSetExclusive",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1023",
+"tc": "TC_IF_NAPI_PCHK_IF_1023",
+"iface": "kvSetExclusive",
+"mode": "combo_pm",
+"skip": ""
+},
+{
+"id": "PCK-126",
+"tc": "TC_IF_NAPI_PCHK_IF_126",
+"iface": "kvGetByPrefix",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-366",
+"tc": "TC_IF_NAPI_PCHK_IF_366",
+"iface": "kvGetByPrefix",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-545",
+"tc": "TC_IF_NAPI_PCHK_IF_545",
+"iface": "kvGetByPrefix",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-728",
+"tc": "TC_IF_NAPI_PCHK_IF_728",
+"iface": "kvGetByPrefix",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-844",
+"tc": "TC_IF_NAPI_PCHK_IF_844",
+"iface": "kvGetByPrefix",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-121",
+"tc": "TC_IF_NAPI_PCHK_IF_121",
+"iface": "kvDeleteByPrefix",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-361",
+"tc": "TC_IF_NAPI_PCHK_IF_361",
+"iface": "kvDeleteByPrefix",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-541",
+"tc": "TC_IF_NAPI_PCHK_IF_541",
+"iface": "kvDeleteByPrefix",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-724",
+"tc": "TC_IF_NAPI_PCHK_IF_724",
+"iface": "kvDeleteByPrefix",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-839",
+"tc": "TC_IF_NAPI_PCHK_IF_839",
+"iface": "kvDeleteByPrefix",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-125",
+"tc": "TC_IF_NAPI_PCHK_IF_125",
+"iface": "kvGetBatch",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-365",
+"tc": "TC_IF_NAPI_PCHK_IF_365",
+"iface": "kvGetBatch",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-544",
+"tc": "TC_IF_NAPI_PCHK_IF_544",
+"iface": "kvGetBatch",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-727",
+"tc": "TC_IF_NAPI_PCHK_IF_727",
+"iface": "kvGetBatch",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-843",
+"tc": "TC_IF_NAPI_PCHK_IF_843",
+"iface": "kvGetBatch",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1000",
+"tc": "TC_IF_NAPI_PCHK_IF_1000",
+"iface": "kvGetBatch",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1007",
+"tc": "TC_IF_NAPI_PCHK_IF_1007",
+"iface": "kvGetBatch",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-1053",
+"tc": "TC_IF_NAPI_PCHK_IF_1053",
+"iface": "kvGetBatch",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "PCK-120",
+"tc": "TC_IF_NAPI_PCHK_IF_120",
+"iface": "kvDeleteBatch",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-360",
+"tc": "TC_IF_NAPI_PCHK_IF_360",
+"iface": "kvDeleteBatch",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-540",
+"tc": "TC_IF_NAPI_PCHK_IF_540",
+"iface": "kvDeleteBatch",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-723",
+"tc": "TC_IF_NAPI_PCHK_IF_723",
+"iface": "kvDeleteBatch",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-838",
+"tc": "TC_IF_NAPI_PCHK_IF_838",
+"iface": "kvDeleteBatch",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-046",
+"tc": "TC_IF_NAPI_PCHK_IF_046",
+"iface": "checkpointCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-290",
+"tc": "TC_IF_NAPI_PCHK_IF_290",
+"iface": "checkpointCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-658",
+"tc": "TC_IF_NAPI_PCHK_IF_658",
+"iface": "checkpointCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-926",
+"tc": "TC_IF_NAPI_PCHK_IF_926",
+"iface": "checkpointCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-946",
+"tc": "TC_IF_NAPI_PCHK_IF_946",
+"iface": "checkpointCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-967",
+"tc": "TC_IF_NAPI_PCHK_IF_967",
+"iface": "checkpointCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1029",
+"tc": "TC_IF_NAPI_PCHK_IF_1029",
+"iface": "checkpointCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1064",
+"tc": "TC_IF_NAPI_PCHK_IF_1064",
+"iface": "checkpointCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1065",
+"tc": "TC_IF_NAPI_PCHK_IF_1065",
+"iface": "checkpointCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-048",
+"tc": "TC_IF_NAPI_PCHK_IF_048",
+"iface": "checkpointDispose",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-292",
+"tc": "TC_IF_NAPI_PCHK_IF_292",
+"iface": "checkpointDispose",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-827",
+"tc": "TC_IF_NAPI_PCHK_IF_827",
+"iface": "checkpointDispose",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-968",
+"tc": "TC_IF_NAPI_PCHK_IF_968",
+"iface": "checkpointDispose",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-053",
+"tc": "TC_IF_NAPI_PCHK_IF_053",
+"iface": "checkpointSave",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-296",
+"tc": "TC_IF_NAPI_PCHK_IF_296",
+"iface": "checkpointSave",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-505",
+"tc": "TC_IF_NAPI_PCHK_IF_505",
+"iface": "checkpointSave",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-663",
+"tc": "TC_IF_NAPI_PCHK_IF_663",
+"iface": "checkpointSave",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-831",
+"tc": "TC_IF_NAPI_PCHK_IF_831",
+"iface": "checkpointSave",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-969",
+"tc": "TC_IF_NAPI_PCHK_IF_969",
+"iface": "checkpointSave",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-051",
+"tc": "TC_IF_NAPI_PCHK_IF_051",
+"iface": "checkpointLoad",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-294",
+"tc": "TC_IF_NAPI_PCHK_IF_294",
+"iface": "checkpointLoad",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-503",
+"tc": "TC_IF_NAPI_PCHK_IF_503",
+"iface": "checkpointLoad",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-661",
+"tc": "TC_IF_NAPI_PCHK_IF_661",
+"iface": "checkpointLoad",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-829",
+"tc": "TC_IF_NAPI_PCHK_IF_829",
+"iface": "checkpointLoad",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-049",
+"tc": "TC_IF_NAPI_PCHK_IF_049",
+"iface": "checkpointExists",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-293",
+"tc": "TC_IF_NAPI_PCHK_IF_293",
+"iface": "checkpointExists",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-502",
+"tc": "TC_IF_NAPI_PCHK_IF_502",
+"iface": "checkpointExists",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-660",
+"tc": "TC_IF_NAPI_PCHK_IF_660",
+"iface": "checkpointExists",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-828",
+"tc": "TC_IF_NAPI_PCHK_IF_828",
+"iface": "checkpointExists",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-047",
+"tc": "TC_IF_NAPI_PCHK_IF_047",
+"iface": "checkpointDelete",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-291",
+"tc": "TC_IF_NAPI_PCHK_IF_291",
+"iface": "checkpointDelete",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-501",
+"tc": "TC_IF_NAPI_PCHK_IF_501",
+"iface": "checkpointDelete",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-659",
+"tc": "TC_IF_NAPI_PCHK_IF_659",
+"iface": "checkpointDelete",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-826",
+"tc": "TC_IF_NAPI_PCHK_IF_826",
+"iface": "checkpointDelete",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-052",
+"tc": "TC_IF_NAPI_PCHK_IF_052",
+"iface": "checkpointRelease",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-295",
+"tc": "TC_IF_NAPI_PCHK_IF_295",
+"iface": "checkpointRelease",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-504",
+"tc": "TC_IF_NAPI_PCHK_IF_504",
+"iface": "checkpointRelease",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-662",
+"tc": "TC_IF_NAPI_PCHK_IF_662",
+"iface": "checkpointRelease",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-830",
+"tc": "TC_IF_NAPI_PCHK_IF_830",
+"iface": "checkpointRelease",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-054",
+"tc": "TC_IF_NAPI_PCHK_IF_054",
+"iface": "checkpointSetDefault",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-297",
+"tc": "TC_IF_NAPI_PCHK_IF_297",
+"iface": "checkpointSetDefault",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-832",
+"tc": "TC_IF_NAPI_PCHK_IF_832",
+"iface": "checkpointSetDefault",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-050",
+"tc": "TC_IF_NAPI_PCHK_IF_050",
+"iface": "checkpointGetDefault",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-060",
+"tc": "TC_IF_NAPI_PCHK_IF_060",
+"iface": "contextEngineCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-303",
+"tc": "TC_IF_NAPI_PCHK_IF_303",
+"iface": "contextEngineCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-668",
+"tc": "TC_IF_NAPI_PCHK_IF_668",
+"iface": "contextEngineCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-928",
+"tc": "TC_IF_NAPI_PCHK_IF_928",
+"iface": "contextEngineCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-948",
+"tc": "TC_IF_NAPI_PCHK_IF_948",
+"iface": "contextEngineCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-971",
+"tc": "TC_IF_NAPI_PCHK_IF_971",
+"iface": "contextEngineCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1031",
+"tc": "TC_IF_NAPI_PCHK_IF_1031",
+"iface": "contextEngineCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1052",
+"tc": "TC_IF_NAPI_PCHK_IF_1052",
+"iface": "contextEngineCreate",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "PCK-061",
+"tc": "TC_IF_NAPI_PCHK_IF_061",
+"iface": "contextEngineDispose",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-304",
+"tc": "TC_IF_NAPI_PCHK_IF_304",
+"iface": "contextEngineDispose",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-669",
+"tc": "TC_IF_NAPI_PCHK_IF_669",
+"iface": "contextEngineDispose",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-972",
+"tc": "TC_IF_NAPI_PCHK_IF_972",
+"iface": "contextEngineDispose",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-059",
+"tc": "TC_IF_NAPI_PCHK_IF_059",
+"iface": "contextCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-302",
+"tc": "TC_IF_NAPI_PCHK_IF_302",
+"iface": "contextCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-508",
+"tc": "TC_IF_NAPI_PCHK_IF_508",
+"iface": "contextCreate",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-667",
+"tc": "TC_IF_NAPI_PCHK_IF_667",
+"iface": "contextCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-927",
+"tc": "TC_IF_NAPI_PCHK_IF_927",
+"iface": "contextCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-947",
+"tc": "TC_IF_NAPI_PCHK_IF_947",
+"iface": "contextCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-970",
+"tc": "TC_IF_NAPI_PCHK_IF_970",
+"iface": "contextCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1030",
+"tc": "TC_IF_NAPI_PCHK_IF_1030",
+"iface": "contextCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-062",
+"tc": "TC_IF_NAPI_PCHK_IF_062",
+"iface": "contextGet",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-305",
+"tc": "TC_IF_NAPI_PCHK_IF_305",
+"iface": "contextGet",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-509",
+"tc": "TC_IF_NAPI_PCHK_IF_509",
+"iface": "contextGet",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-670",
+"tc": "TC_IF_NAPI_PCHK_IF_670",
+"iface": "contextGet",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-056",
+"tc": "TC_IF_NAPI_PCHK_IF_056",
+"iface": "contextAddMessages",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-299",
+"tc": "TC_IF_NAPI_PCHK_IF_299",
+"iface": "contextAddMessages",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-506",
+"tc": "TC_IF_NAPI_PCHK_IF_506",
+"iface": "contextAddMessages",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-664",
+"tc": "TC_IF_NAPI_PCHK_IF_664",
+"iface": "contextAddMessages",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-070",
+"tc": "TC_IF_NAPI_PCHK_IF_070",
+"iface": "contextSetMessages",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-313",
+"tc": "TC_IF_NAPI_PCHK_IF_313",
+"iface": "contextSetMessages",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-513",
+"tc": "TC_IF_NAPI_PCHK_IF_513",
+"iface": "contextSetMessages",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-678",
+"tc": "TC_IF_NAPI_PCHK_IF_678",
+"iface": "contextSetMessages",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-067",
+"tc": "TC_IF_NAPI_PCHK_IF_067",
+"iface": "contextPopMessages",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-310",
+"tc": "TC_IF_NAPI_PCHK_IF_310",
+"iface": "contextPopMessages",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-511",
+"tc": "TC_IF_NAPI_PCHK_IF_511",
+"iface": "contextPopMessages",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-675",
+"tc": "TC_IF_NAPI_PCHK_IF_675",
+"iface": "contextPopMessages",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-834",
+"tc": "TC_IF_NAPI_PCHK_IF_834",
+"iface": "contextPopMessages",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-063",
+"tc": "TC_IF_NAPI_PCHK_IF_063",
+"iface": "contextGetMessages",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-306",
+"tc": "TC_IF_NAPI_PCHK_IF_306",
+"iface": "contextGetMessages",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-671",
+"tc": "TC_IF_NAPI_PCHK_IF_671",
+"iface": "contextGetMessages",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-064",
+"tc": "TC_IF_NAPI_PCHK_IF_064",
+"iface": "contextGetWindow",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-307",
+"tc": "TC_IF_NAPI_PCHK_IF_307",
+"iface": "contextGetWindow",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-510",
+"tc": "TC_IF_NAPI_PCHK_IF_510",
+"iface": "contextGetWindow",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-672",
+"tc": "TC_IF_NAPI_PCHK_IF_672",
+"iface": "contextGetWindow",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-058",
+"tc": "TC_IF_NAPI_PCHK_IF_058",
+"iface": "contextCompress",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-301",
+"tc": "TC_IF_NAPI_PCHK_IF_301",
+"iface": "contextCompress",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-507",
+"tc": "TC_IF_NAPI_PCHK_IF_507",
+"iface": "contextCompress",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-666",
+"tc": "TC_IF_NAPI_PCHK_IF_666",
+"iface": "contextCompress",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-071",
+"tc": "TC_IF_NAPI_PCHK_IF_071",
+"iface": "contextSize",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-314",
+"tc": "TC_IF_NAPI_PCHK_IF_314",
+"iface": "contextSize",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-679",
+"tc": "TC_IF_NAPI_PCHK_IF_679",
+"iface": "contextSize",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-057",
+"tc": "TC_IF_NAPI_PCHK_IF_057",
+"iface": "contextClearMessages",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-300",
+"tc": "TC_IF_NAPI_PCHK_IF_300",
+"iface": "contextClearMessages",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-665",
+"tc": "TC_IF_NAPI_PCHK_IF_665",
+"iface": "contextClearMessages",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-068",
+"tc": "TC_IF_NAPI_PCHK_IF_068",
+"iface": "contextSave",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-311",
+"tc": "TC_IF_NAPI_PCHK_IF_311",
+"iface": "contextSave",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-512",
+"tc": "TC_IF_NAPI_PCHK_IF_512",
+"iface": "contextSave",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-676",
+"tc": "TC_IF_NAPI_PCHK_IF_676",
+"iface": "contextSave",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-069",
+"tc": "TC_IF_NAPI_PCHK_IF_069",
+"iface": "contextSessionId",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-312",
+"tc": "TC_IF_NAPI_PCHK_IF_312",
+"iface": "contextSessionId",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-677",
+"tc": "TC_IF_NAPI_PCHK_IF_677",
+"iface": "contextSessionId",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-066",
+"tc": "TC_IF_NAPI_PCHK_IF_066",
+"iface": "contextId",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-309",
+"tc": "TC_IF_NAPI_PCHK_IF_309",
+"iface": "contextId",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-674",
+"tc": "TC_IF_NAPI_PCHK_IF_674",
+"iface": "contextId",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-072",
+"tc": "TC_IF_NAPI_PCHK_IF_072",
+"iface": "contextStatistic",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-315",
+"tc": "TC_IF_NAPI_PCHK_IF_315",
+"iface": "contextStatistic",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-680",
+"tc": "TC_IF_NAPI_PCHK_IF_680",
+"iface": "contextStatistic",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-065",
+"tc": "TC_IF_NAPI_PCHK_IF_065",
+"iface": "contextHasProcessor",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-308",
+"tc": "TC_IF_NAPI_PCHK_IF_308",
+"iface": "contextHasProcessor",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-673",
+"tc": "TC_IF_NAPI_PCHK_IF_673",
+"iface": "contextHasProcessor",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-220",
+"tc": "TC_IF_NAPI_PCHK_IF_220",
+"iface": "sysOperationCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-454",
+"tc": "TC_IF_NAPI_PCHK_IF_454",
+"iface": "sysOperationCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-793",
+"tc": "TC_IF_NAPI_PCHK_IF_793",
+"iface": "sysOperationCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-940",
+"tc": "TC_IF_NAPI_PCHK_IF_940",
+"iface": "sysOperationCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-960",
+"tc": "TC_IF_NAPI_PCHK_IF_960",
+"iface": "sysOperationCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-993",
+"tc": "TC_IF_NAPI_PCHK_IF_993",
+"iface": "sysOperationCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1043",
+"tc": "TC_IF_NAPI_PCHK_IF_1043",
+"iface": "sysOperationCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-221",
+"tc": "TC_IF_NAPI_PCHK_IF_221",
+"iface": "sysOperationDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-455",
+"tc": "TC_IF_NAPI_PCHK_IF_455",
+"iface": "sysOperationDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-902",
+"tc": "TC_IF_NAPI_PCHK_IF_902",
+"iface": "sysOperationDestroy",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-225",
+"tc": "TC_IF_NAPI_PCHK_IF_225",
+"iface": "sysOperationReadFile",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-459",
+"tc": "TC_IF_NAPI_PCHK_IF_459",
+"iface": "sysOperationReadFile",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-606",
+"tc": "TC_IF_NAPI_PCHK_IF_606",
+"iface": "sysOperationReadFile",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-797",
+"tc": "TC_IF_NAPI_PCHK_IF_797",
+"iface": "sysOperationReadFile",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-906",
+"tc": "TC_IF_NAPI_PCHK_IF_906",
+"iface": "sysOperationReadFile",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-227",
+"tc": "TC_IF_NAPI_PCHK_IF_227",
+"iface": "sysOperationWriteFile",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-461",
+"tc": "TC_IF_NAPI_PCHK_IF_461",
+"iface": "sysOperationWriteFile",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-608",
+"tc": "TC_IF_NAPI_PCHK_IF_608",
+"iface": "sysOperationWriteFile",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-799",
+"tc": "TC_IF_NAPI_PCHK_IF_799",
+"iface": "sysOperationWriteFile",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-908",
+"tc": "TC_IF_NAPI_PCHK_IF_908",
+"iface": "sysOperationWriteFile",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-224",
+"tc": "TC_IF_NAPI_PCHK_IF_224",
+"iface": "sysOperationListFiles",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-458",
+"tc": "TC_IF_NAPI_PCHK_IF_458",
+"iface": "sysOperationListFiles",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-605",
+"tc": "TC_IF_NAPI_PCHK_IF_605",
+"iface": "sysOperationListFiles",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-796",
+"tc": "TC_IF_NAPI_PCHK_IF_796",
+"iface": "sysOperationListFiles",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-905",
+"tc": "TC_IF_NAPI_PCHK_IF_905",
+"iface": "sysOperationListFiles",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-226",
+"tc": "TC_IF_NAPI_PCHK_IF_226",
+"iface": "sysOperationSearchFiles",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-460",
+"tc": "TC_IF_NAPI_PCHK_IF_460",
+"iface": "sysOperationSearchFiles",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-607",
+"tc": "TC_IF_NAPI_PCHK_IF_607",
+"iface": "sysOperationSearchFiles",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-798",
+"tc": "TC_IF_NAPI_PCHK_IF_798",
+"iface": "sysOperationSearchFiles",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-907",
+"tc": "TC_IF_NAPI_PCHK_IF_907",
+"iface": "sysOperationSearchFiles",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-223",
+"tc": "TC_IF_NAPI_PCHK_IF_223",
+"iface": "sysOperationExecuteCode",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-457",
+"tc": "TC_IF_NAPI_PCHK_IF_457",
+"iface": "sysOperationExecuteCode",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-604",
+"tc": "TC_IF_NAPI_PCHK_IF_604",
+"iface": "sysOperationExecuteCode",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-795",
+"tc": "TC_IF_NAPI_PCHK_IF_795",
+"iface": "sysOperationExecuteCode",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-904",
+"tc": "TC_IF_NAPI_PCHK_IF_904",
+"iface": "sysOperationExecuteCode",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-222",
+"tc": "TC_IF_NAPI_PCHK_IF_222",
+"iface": "sysOperationExecuteCmd",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-456",
+"tc": "TC_IF_NAPI_PCHK_IF_456",
+"iface": "sysOperationExecuteCmd",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-603",
+"tc": "TC_IF_NAPI_PCHK_IF_603",
+"iface": "sysOperationExecuteCmd",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-794",
+"tc": "TC_IF_NAPI_PCHK_IF_794",
+"iface": "sysOperationExecuteCmd",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-903",
+"tc": "TC_IF_NAPI_PCHK_IF_903",
+"iface": "sysOperationExecuteCmd",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-230",
+"tc": "TC_IF_NAPI_PCHK_IF_230",
+"iface": "toolParseCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-464",
+"tc": "TC_IF_NAPI_PCHK_IF_464",
+"iface": "toolParseCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-802",
+"tc": "TC_IF_NAPI_PCHK_IF_802",
+"iface": "toolParseCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-228",
+"tc": "TC_IF_NAPI_PCHK_IF_228",
+"iface": "toolBuildOpenaiTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-462",
+"tc": "TC_IF_NAPI_PCHK_IF_462",
+"iface": "toolBuildOpenaiTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-800",
+"tc": "TC_IF_NAPI_PCHK_IF_800",
+"iface": "toolBuildOpenaiTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-229",
+"tc": "TC_IF_NAPI_PCHK_IF_229",
+"iface": "toolGetTaskSupport",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-463",
+"tc": "TC_IF_NAPI_PCHK_IF_463",
+"iface": "toolGetTaskSupport",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-801",
+"tc": "TC_IF_NAPI_PCHK_IF_801",
+"iface": "toolGetTaskSupport",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-055",
+"tc": "TC_IF_NAPI_PCHK_IF_055",
+"iface": "commonSetLogLevel",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-298",
+"tc": "TC_IF_NAPI_PCHK_IF_298",
+"iface": "commonSetLogLevel",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-833",
+"tc": "TC_IF_NAPI_PCHK_IF_833",
+"iface": "commonSetLogLevel",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-037",
+"tc": "TC_IF_NAPI_PCHK_IF_037",
+"iface": "agentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-281",
+"tc": "TC_IF_NAPI_PCHK_IF_281",
+"iface": "agentCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-496",
+"tc": "TC_IF_NAPI_PCHK_IF_496",
+"iface": "agentCreate",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-649",
+"tc": "TC_IF_NAPI_PCHK_IF_649",
+"iface": "agentCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-925",
+"tc": "TC_IF_NAPI_PCHK_IF_925",
+"iface": "agentCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-945",
+"tc": "TC_IF_NAPI_PCHK_IF_945",
+"iface": "agentCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-966",
+"tc": "TC_IF_NAPI_PCHK_IF_966",
+"iface": "agentCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1028",
+"tc": "TC_IF_NAPI_PCHK_IF_1028",
+"iface": "agentCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1066",
+"tc": "TC_IF_NAPI_PCHK_IF_1066",
+"iface": "agentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1067",
+"tc": "TC_IF_NAPI_PCHK_IF_1067",
+"iface": "agentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-036",
+"tc": "TC_IF_NAPI_PCHK_IF_036",
+"iface": "agentConfigure",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-280",
+"tc": "TC_IF_NAPI_PCHK_IF_280",
+"iface": "agentConfigure",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-495",
+"tc": "TC_IF_NAPI_PCHK_IF_495",
+"iface": "agentConfigure",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-648",
+"tc": "TC_IF_NAPI_PCHK_IF_648",
+"iface": "agentConfigure",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-965",
+"tc": "TC_IF_NAPI_PCHK_IF_965",
+"iface": "agentConfigure",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-997",
+"tc": "TC_IF_NAPI_PCHK_IF_997",
+"iface": "agentConfigure",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1005",
+"tc": "TC_IF_NAPI_PCHK_IF_1005",
+"iface": "agentConfigure",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-041",
+"tc": "TC_IF_NAPI_PCHK_IF_041",
+"iface": "agentInvoke",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-285",
+"tc": "TC_IF_NAPI_PCHK_IF_285",
+"iface": "agentInvoke",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-497",
+"tc": "TC_IF_NAPI_PCHK_IF_497",
+"iface": "agentInvoke",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-653",
+"tc": "TC_IF_NAPI_PCHK_IF_653",
+"iface": "agentInvoke",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-1046",
+"tc": "TC_IF_NAPI_PCHK_IF_1046",
+"iface": "agentInvoke",
+"mode": "errcode",
+"skip": ""
+},
+{
+"id": "PCK-1051",
+"tc": "TC_IF_NAPI_PCHK_IF_1051",
+"iface": "agentInvoke",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "PCK-039",
+"tc": "TC_IF_NAPI_PCHK_IF_039",
+"iface": "agentGetCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-283",
+"tc": "TC_IF_NAPI_PCHK_IF_283",
+"iface": "agentGetCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-651",
+"tc": "TC_IF_NAPI_PCHK_IF_651",
+"iface": "agentGetCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-038",
+"tc": "TC_IF_NAPI_PCHK_IF_038",
+"iface": "agentDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-282",
+"tc": "TC_IF_NAPI_PCHK_IF_282",
+"iface": "agentDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-650",
+"tc": "TC_IF_NAPI_PCHK_IF_650",
+"iface": "agentDestroy",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-035",
+"tc": "TC_IF_NAPI_PCHK_IF_035",
+"iface": "agentAddTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-279",
+"tc": "TC_IF_NAPI_PCHK_IF_279",
+"iface": "agentAddTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-494",
+"tc": "TC_IF_NAPI_PCHK_IF_494",
+"iface": "agentAddTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-647",
+"tc": "TC_IF_NAPI_PCHK_IF_647",
+"iface": "agentAddTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-040",
+"tc": "TC_IF_NAPI_PCHK_IF_040",
+"iface": "agentGetConfig",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-284",
+"tc": "TC_IF_NAPI_PCHK_IF_284",
+"iface": "agentGetConfig",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-652",
+"tc": "TC_IF_NAPI_PCHK_IF_652",
+"iface": "agentGetConfig",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-042",
+"tc": "TC_IF_NAPI_PCHK_IF_042",
+"iface": "agentListTools",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-286",
+"tc": "TC_IF_NAPI_PCHK_IF_286",
+"iface": "agentListTools",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-654",
+"tc": "TC_IF_NAPI_PCHK_IF_654",
+"iface": "agentListTools",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-044",
+"tc": "TC_IF_NAPI_PCHK_IF_044",
+"iface": "agentRemoveTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-288",
+"tc": "TC_IF_NAPI_PCHK_IF_288",
+"iface": "agentRemoveTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-499",
+"tc": "TC_IF_NAPI_PCHK_IF_499",
+"iface": "agentRemoveTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-656",
+"tc": "TC_IF_NAPI_PCHK_IF_656",
+"iface": "agentRemoveTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-043",
+"tc": "TC_IF_NAPI_PCHK_IF_043",
+"iface": "agentRegisterSkill",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-287",
+"tc": "TC_IF_NAPI_PCHK_IF_287",
+"iface": "agentRegisterSkill",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-498",
+"tc": "TC_IF_NAPI_PCHK_IF_498",
+"iface": "agentRegisterSkill",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-655",
+"tc": "TC_IF_NAPI_PCHK_IF_655",
+"iface": "agentRegisterSkill",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-045",
+"tc": "TC_IF_NAPI_PCHK_IF_045",
+"iface": "agentStream",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-289",
+"tc": "TC_IF_NAPI_PCHK_IF_289",
+"iface": "agentStream",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-500",
+"tc": "TC_IF_NAPI_PCHK_IF_500",
+"iface": "agentStream",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-657",
+"tc": "TC_IF_NAPI_PCHK_IF_657",
+"iface": "agentStream",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-034",
+"tc": "TC_IF_NAPI_PCHK_IF_034",
+"iface": "agentAddCallbackTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-278",
+"tc": "TC_IF_NAPI_PCHK_IF_278",
+"iface": "agentAddCallbackTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-493",
+"tc": "TC_IF_NAPI_PCHK_IF_493",
+"iface": "agentAddCallbackTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-646",
+"tc": "TC_IF_NAPI_PCHK_IF_646",
+"iface": "agentAddCallbackTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-213",
+"tc": "TC_IF_NAPI_PCHK_IF_213",
+"iface": "runnerStart",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-939",
+"tc": "TC_IF_NAPI_PCHK_IF_939",
+"iface": "runnerStart",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-959",
+"tc": "TC_IF_NAPI_PCHK_IF_959",
+"iface": "runnerStart",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-992",
+"tc": "TC_IF_NAPI_PCHK_IF_992",
+"iface": "runnerStart",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1042",
+"tc": "TC_IF_NAPI_PCHK_IF_1042",
+"iface": "runnerStart",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-214",
+"tc": "TC_IF_NAPI_PCHK_IF_214",
+"iface": "runnerStop",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-206",
+"tc": "TC_IF_NAPI_PCHK_IF_206",
+"iface": "runnerIsStarted",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-208",
+"tc": "TC_IF_NAPI_PCHK_IF_208",
+"iface": "runnerRelease",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-444",
+"tc": "TC_IF_NAPI_PCHK_IF_444",
+"iface": "runnerRelease",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-783",
+"tc": "TC_IF_NAPI_PCHK_IF_783",
+"iface": "runnerRelease",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-212",
+"tc": "TC_IF_NAPI_PCHK_IF_212",
+"iface": "runnerSetConfig",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-448",
+"tc": "TC_IF_NAPI_PCHK_IF_448",
+"iface": "runnerSetConfig",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-787",
+"tc": "TC_IF_NAPI_PCHK_IF_787",
+"iface": "runnerSetConfig",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-204",
+"tc": "TC_IF_NAPI_PCHK_IF_204",
+"iface": "runnerGetConfig",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-210",
+"tc": "TC_IF_NAPI_PCHK_IF_210",
+"iface": "runnerRunAgent",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-446",
+"tc": "TC_IF_NAPI_PCHK_IF_446",
+"iface": "runnerRunAgent",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-596",
+"tc": "TC_IF_NAPI_PCHK_IF_596",
+"iface": "runnerRunAgent",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-785",
+"tc": "TC_IF_NAPI_PCHK_IF_785",
+"iface": "runnerRunAgent",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-211",
+"tc": "TC_IF_NAPI_PCHK_IF_211",
+"iface": "runnerRunAgentStreaming",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-447",
+"tc": "TC_IF_NAPI_PCHK_IF_447",
+"iface": "runnerRunAgentStreaming",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-597",
+"tc": "TC_IF_NAPI_PCHK_IF_597",
+"iface": "runnerRunAgentStreaming",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-786",
+"tc": "TC_IF_NAPI_PCHK_IF_786",
+"iface": "runnerRunAgentStreaming",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-203",
+"tc": "TC_IF_NAPI_PCHK_IF_203",
+"iface": "runnerGenerateWorkflowKey",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-442",
+"tc": "TC_IF_NAPI_PCHK_IF_442",
+"iface": "runnerGenerateWorkflowKey",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-593",
+"tc": "TC_IF_NAPI_PCHK_IF_593",
+"iface": "runnerGenerateWorkflowKey",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-781",
+"tc": "TC_IF_NAPI_PCHK_IF_781",
+"iface": "runnerGenerateWorkflowKey",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-202",
+"tc": "TC_IF_NAPI_PCHK_IF_202",
+"iface": "runnerAddCallbackTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-441",
+"tc": "TC_IF_NAPI_PCHK_IF_441",
+"iface": "runnerAddCallbackTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-592",
+"tc": "TC_IF_NAPI_PCHK_IF_592",
+"iface": "runnerAddCallbackTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-780",
+"tc": "TC_IF_NAPI_PCHK_IF_780",
+"iface": "runnerAddCallbackTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-207",
+"tc": "TC_IF_NAPI_PCHK_IF_207",
+"iface": "runnerListResources",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-205",
+"tc": "TC_IF_NAPI_PCHK_IF_205",
+"iface": "runnerGetResource",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-443",
+"tc": "TC_IF_NAPI_PCHK_IF_443",
+"iface": "runnerGetResource",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-594",
+"tc": "TC_IF_NAPI_PCHK_IF_594",
+"iface": "runnerGetResource",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-782",
+"tc": "TC_IF_NAPI_PCHK_IF_782",
+"iface": "runnerGetResource",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-991",
+"tc": "TC_IF_NAPI_PCHK_IF_991",
+"iface": "runnerGetResource",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-209",
+"tc": "TC_IF_NAPI_PCHK_IF_209",
+"iface": "runnerRemoveResource",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-445",
+"tc": "TC_IF_NAPI_PCHK_IF_445",
+"iface": "runnerRemoveResource",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-595",
+"tc": "TC_IF_NAPI_PCHK_IF_595",
+"iface": "runnerRemoveResource",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-784",
+"tc": "TC_IF_NAPI_PCHK_IF_784",
+"iface": "runnerRemoveResource",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-073",
+"tc": "TC_IF_NAPI_PCHK_IF_073",
+"iface": "controllerCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-316",
+"tc": "TC_IF_NAPI_PCHK_IF_316",
+"iface": "controllerCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-514",
+"tc": "TC_IF_NAPI_PCHK_IF_514",
+"iface": "controllerCreate",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-681",
+"tc": "TC_IF_NAPI_PCHK_IF_681",
+"iface": "controllerCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-929",
+"tc": "TC_IF_NAPI_PCHK_IF_929",
+"iface": "controllerCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-949",
+"tc": "TC_IF_NAPI_PCHK_IF_949",
+"iface": "controllerCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-973",
+"tc": "TC_IF_NAPI_PCHK_IF_973",
+"iface": "controllerCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1032",
+"tc": "TC_IF_NAPI_PCHK_IF_1032",
+"iface": "controllerCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-078",
+"tc": "TC_IF_NAPI_PCHK_IF_078",
+"iface": "controllerInvoke",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-321",
+"tc": "TC_IF_NAPI_PCHK_IF_321",
+"iface": "controllerInvoke",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-515",
+"tc": "TC_IF_NAPI_PCHK_IF_515",
+"iface": "controllerInvoke",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-686",
+"tc": "TC_IF_NAPI_PCHK_IF_686",
+"iface": "controllerInvoke",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-079",
+"tc": "TC_IF_NAPI_PCHK_IF_079",
+"iface": "controllerStream",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-322",
+"tc": "TC_IF_NAPI_PCHK_IF_322",
+"iface": "controllerStream",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-516",
+"tc": "TC_IF_NAPI_PCHK_IF_516",
+"iface": "controllerStream",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-687",
+"tc": "TC_IF_NAPI_PCHK_IF_687",
+"iface": "controllerStream",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-077",
+"tc": "TC_IF_NAPI_PCHK_IF_077",
+"iface": "controllerGetCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-320",
+"tc": "TC_IF_NAPI_PCHK_IF_320",
+"iface": "controllerGetCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-685",
+"tc": "TC_IF_NAPI_PCHK_IF_685",
+"iface": "controllerGetCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-074",
+"tc": "TC_IF_NAPI_PCHK_IF_074",
+"iface": "controllerDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-317",
+"tc": "TC_IF_NAPI_PCHK_IF_317",
+"iface": "controllerDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-682",
+"tc": "TC_IF_NAPI_PCHK_IF_682",
+"iface": "controllerDestroy",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-075",
+"tc": "TC_IF_NAPI_PCHK_IF_075",
+"iface": "controllerExtractAnswer",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-318",
+"tc": "TC_IF_NAPI_PCHK_IF_318",
+"iface": "controllerExtractAnswer",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-683",
+"tc": "TC_IF_NAPI_PCHK_IF_683",
+"iface": "controllerExtractAnswer",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-076",
+"tc": "TC_IF_NAPI_PCHK_IF_076",
+"iface": "controllerExtractChunkAnswer",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-319",
+"tc": "TC_IF_NAPI_PCHK_IF_319",
+"iface": "controllerExtractChunkAnswer",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-684",
+"tc": "TC_IF_NAPI_PCHK_IF_684",
+"iface": "controllerExtractChunkAnswer",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-087",
+"tc": "TC_IF_NAPI_PCHK_IF_087",
+"iface": "duplexAgentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-330",
+"tc": "TC_IF_NAPI_PCHK_IF_330",
+"iface": "duplexAgentCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-522",
+"tc": "TC_IF_NAPI_PCHK_IF_522",
+"iface": "duplexAgentCreate",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-695",
+"tc": "TC_IF_NAPI_PCHK_IF_695",
+"iface": "duplexAgentCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-930",
+"tc": "TC_IF_NAPI_PCHK_IF_930",
+"iface": "duplexAgentCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-950",
+"tc": "TC_IF_NAPI_PCHK_IF_950",
+"iface": "duplexAgentCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-975",
+"tc": "TC_IF_NAPI_PCHK_IF_975",
+"iface": "duplexAgentCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-998",
+"tc": "TC_IF_NAPI_PCHK_IF_998",
+"iface": "duplexAgentCreate",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1006",
+"tc": "TC_IF_NAPI_PCHK_IF_1006",
+"iface": "duplexAgentCreate",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-1033",
+"tc": "TC_IF_NAPI_PCHK_IF_1033",
+"iface": "duplexAgentCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1056",
+"tc": "TC_IF_NAPI_PCHK_IF_1056",
+"iface": "duplexAgentCreate",
+"mode": "concurrent",
+"skip": ""
+},
+{
+"id": "PCK-1068",
+"tc": "TC_IF_NAPI_PCHK_IF_1068",
+"iface": "duplexAgentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1069",
+"tc": "TC_IF_NAPI_PCHK_IF_1069",
+"iface": "duplexAgentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-086",
+"tc": "TC_IF_NAPI_PCHK_IF_086",
+"iface": "duplexAgentConfigure",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-329",
+"tc": "TC_IF_NAPI_PCHK_IF_329",
+"iface": "duplexAgentConfigure",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-521",
+"tc": "TC_IF_NAPI_PCHK_IF_521",
+"iface": "duplexAgentConfigure",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-694",
+"tc": "TC_IF_NAPI_PCHK_IF_694",
+"iface": "duplexAgentConfigure",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-093",
+"tc": "TC_IF_NAPI_PCHK_IF_093",
+"iface": "duplexAgentGetConfig",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-336",
+"tc": "TC_IF_NAPI_PCHK_IF_336",
+"iface": "duplexAgentGetConfig",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-701",
+"tc": "TC_IF_NAPI_PCHK_IF_701",
+"iface": "duplexAgentGetConfig",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-092",
+"tc": "TC_IF_NAPI_PCHK_IF_092",
+"iface": "duplexAgentGetCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-335",
+"tc": "TC_IF_NAPI_PCHK_IF_335",
+"iface": "duplexAgentGetCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-700",
+"tc": "TC_IF_NAPI_PCHK_IF_700",
+"iface": "duplexAgentGetCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-977",
+"tc": "TC_IF_NAPI_PCHK_IF_977",
+"iface": "duplexAgentGetCard",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-080",
+"tc": "TC_IF_NAPI_PCHK_IF_080",
+"iface": "duplexAgentAddTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-323",
+"tc": "TC_IF_NAPI_PCHK_IF_323",
+"iface": "duplexAgentAddTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-517",
+"tc": "TC_IF_NAPI_PCHK_IF_517",
+"iface": "duplexAgentAddTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-688",
+"tc": "TC_IF_NAPI_PCHK_IF_688",
+"iface": "duplexAgentAddTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-098",
+"tc": "TC_IF_NAPI_PCHK_IF_098",
+"iface": "duplexAgentInvoke",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-339",
+"tc": "TC_IF_NAPI_PCHK_IF_339",
+"iface": "duplexAgentInvoke",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-528",
+"tc": "TC_IF_NAPI_PCHK_IF_528",
+"iface": "duplexAgentInvoke",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-704",
+"tc": "TC_IF_NAPI_PCHK_IF_704",
+"iface": "duplexAgentInvoke",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-1047",
+"tc": "TC_IF_NAPI_PCHK_IF_1047",
+"iface": "duplexAgentInvoke",
+"mode": "errcode",
+"skip": ""
+},
+{
+"id": "PCK-118",
+"tc": "TC_IF_NAPI_PCHK_IF_118",
+"iface": "duplexAgentStream",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-358",
+"tc": "TC_IF_NAPI_PCHK_IF_358",
+"iface": "duplexAgentStream",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-538",
+"tc": "TC_IF_NAPI_PCHK_IF_538",
+"iface": "duplexAgentStream",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-721",
+"tc": "TC_IF_NAPI_PCHK_IF_721",
+"iface": "duplexAgentStream",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-108",
+"tc": "TC_IF_NAPI_PCHK_IF_108",
+"iface": "duplexAgentReleaseSession",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-348",
+"tc": "TC_IF_NAPI_PCHK_IF_348",
+"iface": "duplexAgentReleaseSession",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-536",
+"tc": "TC_IF_NAPI_PCHK_IF_536",
+"iface": "duplexAgentReleaseSession",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-713",
+"tc": "TC_IF_NAPI_PCHK_IF_713",
+"iface": "duplexAgentReleaseSession",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-980",
+"tc": "TC_IF_NAPI_PCHK_IF_980",
+"iface": "duplexAgentReleaseSession",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-102",
+"tc": "TC_IF_NAPI_PCHK_IF_102",
+"iface": "duplexAgentList",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-088",
+"tc": "TC_IF_NAPI_PCHK_IF_088",
+"iface": "duplexAgentDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-331",
+"tc": "TC_IF_NAPI_PCHK_IF_331",
+"iface": "duplexAgentDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-696",
+"tc": "TC_IF_NAPI_PCHK_IF_696",
+"iface": "duplexAgentDestroy",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-976",
+"tc": "TC_IF_NAPI_PCHK_IF_976",
+"iface": "duplexAgentDestroy",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-096",
+"tc": "TC_IF_NAPI_PCHK_IF_096",
+"iface": "duplexAgentHasEmitter",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-114",
+"tc": "TC_IF_NAPI_PCHK_IF_114",
+"iface": "duplexAgentSetLivePushHandler",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-354",
+"tc": "TC_IF_NAPI_PCHK_IF_354",
+"iface": "duplexAgentSetLivePushHandler",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-717",
+"tc": "TC_IF_NAPI_PCHK_IF_717",
+"iface": "duplexAgentSetLivePushHandler",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-091",
+"tc": "TC_IF_NAPI_PCHK_IF_091",
+"iface": "duplexAgentForwardHostEvent",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-334",
+"tc": "TC_IF_NAPI_PCHK_IF_334",
+"iface": "duplexAgentForwardHostEvent",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-525",
+"tc": "TC_IF_NAPI_PCHK_IF_525",
+"iface": "duplexAgentForwardHostEvent",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-699",
+"tc": "TC_IF_NAPI_PCHK_IF_699",
+"iface": "duplexAgentForwardHostEvent",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-090",
+"tc": "TC_IF_NAPI_PCHK_IF_090",
+"iface": "duplexAgentFlushFinalOutput",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-333",
+"tc": "TC_IF_NAPI_PCHK_IF_333",
+"iface": "duplexAgentFlushFinalOutput",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-524",
+"tc": "TC_IF_NAPI_PCHK_IF_524",
+"iface": "duplexAgentFlushFinalOutput",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-698",
+"tc": "TC_IF_NAPI_PCHK_IF_698",
+"iface": "duplexAgentFlushFinalOutput",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-113",
+"tc": "TC_IF_NAPI_PCHK_IF_113",
+"iface": "duplexAgentSetGatedReleaseTimeoutMs",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-353",
+"tc": "TC_IF_NAPI_PCHK_IF_353",
+"iface": "duplexAgentSetGatedReleaseTimeoutMs",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-836",
+"tc": "TC_IF_NAPI_PCHK_IF_836",
+"iface": "duplexAgentSetGatedReleaseTimeoutMs",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-981",
+"tc": "TC_IF_NAPI_PCHK_IF_981",
+"iface": "duplexAgentSetGatedReleaseTimeoutMs",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-107",
+"tc": "TC_IF_NAPI_PCHK_IF_107",
+"iface": "duplexAgentParkGatedToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-347",
+"tc": "TC_IF_NAPI_PCHK_IF_347",
+"iface": "duplexAgentParkGatedToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-535",
+"tc": "TC_IF_NAPI_PCHK_IF_535",
+"iface": "duplexAgentParkGatedToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-712",
+"tc": "TC_IF_NAPI_PCHK_IF_712",
+"iface": "duplexAgentParkGatedToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-979",
+"tc": "TC_IF_NAPI_PCHK_IF_979",
+"iface": "duplexAgentParkGatedToolCall",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-081",
+"tc": "TC_IF_NAPI_PCHK_IF_081",
+"iface": "duplexAgentApproveGatedToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-324",
+"tc": "TC_IF_NAPI_PCHK_IF_324",
+"iface": "duplexAgentApproveGatedToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-518",
+"tc": "TC_IF_NAPI_PCHK_IF_518",
+"iface": "duplexAgentApproveGatedToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-689",
+"tc": "TC_IF_NAPI_PCHK_IF_689",
+"iface": "duplexAgentApproveGatedToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-106",
+"tc": "TC_IF_NAPI_PCHK_IF_106",
+"iface": "duplexAgentMarkGatedToolCallBackground",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-346",
+"tc": "TC_IF_NAPI_PCHK_IF_346",
+"iface": "duplexAgentMarkGatedToolCallBackground",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-534",
+"tc": "TC_IF_NAPI_PCHK_IF_534",
+"iface": "duplexAgentMarkGatedToolCallBackground",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-711",
+"tc": "TC_IF_NAPI_PCHK_IF_711",
+"iface": "duplexAgentMarkGatedToolCallBackground",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-085",
+"tc": "TC_IF_NAPI_PCHK_IF_085",
+"iface": "duplexAgentCompleteGatedToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-328",
+"tc": "TC_IF_NAPI_PCHK_IF_328",
+"iface": "duplexAgentCompleteGatedToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-520",
+"tc": "TC_IF_NAPI_PCHK_IF_520",
+"iface": "duplexAgentCompleteGatedToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-693",
+"tc": "TC_IF_NAPI_PCHK_IF_693",
+"iface": "duplexAgentCompleteGatedToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-095",
+"tc": "TC_IF_NAPI_PCHK_IF_095",
+"iface": "duplexAgentGetGatedToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-337",
+"tc": "TC_IF_NAPI_PCHK_IF_337",
+"iface": "duplexAgentGetGatedToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-526",
+"tc": "TC_IF_NAPI_PCHK_IF_526",
+"iface": "duplexAgentGetGatedToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-702",
+"tc": "TC_IF_NAPI_PCHK_IF_702",
+"iface": "duplexAgentGetGatedToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-105",
+"tc": "TC_IF_NAPI_PCHK_IF_105",
+"iface": "duplexAgentListResumableGatedToolCalls",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-345",
+"tc": "TC_IF_NAPI_PCHK_IF_345",
+"iface": "duplexAgentListResumableGatedToolCalls",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-710",
+"tc": "TC_IF_NAPI_PCHK_IF_710",
+"iface": "duplexAgentListResumableGatedToolCalls",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-099",
+"tc": "TC_IF_NAPI_PCHK_IF_099",
+"iface": "duplexAgentIsGatedToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-340",
+"tc": "TC_IF_NAPI_PCHK_IF_340",
+"iface": "duplexAgentIsGatedToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-529",
+"tc": "TC_IF_NAPI_PCHK_IF_529",
+"iface": "duplexAgentIsGatedToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-705",
+"tc": "TC_IF_NAPI_PCHK_IF_705",
+"iface": "duplexAgentIsGatedToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-978",
+"tc": "TC_IF_NAPI_PCHK_IF_978",
+"iface": "duplexAgentIsGatedToolCall",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-101",
+"tc": "TC_IF_NAPI_PCHK_IF_101",
+"iface": "duplexAgentIsGatedToolCallWaiting",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-342",
+"tc": "TC_IF_NAPI_PCHK_IF_342",
+"iface": "duplexAgentIsGatedToolCallWaiting",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-531",
+"tc": "TC_IF_NAPI_PCHK_IF_531",
+"iface": "duplexAgentIsGatedToolCallWaiting",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-707",
+"tc": "TC_IF_NAPI_PCHK_IF_707",
+"iface": "duplexAgentIsGatedToolCallWaiting",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-100",
+"tc": "TC_IF_NAPI_PCHK_IF_100",
+"iface": "duplexAgentIsGatedToolCallApproved",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-341",
+"tc": "TC_IF_NAPI_PCHK_IF_341",
+"iface": "duplexAgentIsGatedToolCallApproved",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-530",
+"tc": "TC_IF_NAPI_PCHK_IF_530",
+"iface": "duplexAgentIsGatedToolCallApproved",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-706",
+"tc": "TC_IF_NAPI_PCHK_IF_706",
+"iface": "duplexAgentIsGatedToolCallApproved",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-082",
+"tc": "TC_IF_NAPI_PCHK_IF_082",
+"iface": "duplexAgentCanExecuteGatedToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-325",
+"tc": "TC_IF_NAPI_PCHK_IF_325",
+"iface": "duplexAgentCanExecuteGatedToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-519",
+"tc": "TC_IF_NAPI_PCHK_IF_519",
+"iface": "duplexAgentCanExecuteGatedToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-690",
+"tc": "TC_IF_NAPI_PCHK_IF_690",
+"iface": "duplexAgentCanExecuteGatedToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-097",
+"tc": "TC_IF_NAPI_PCHK_IF_097",
+"iface": "duplexAgentHasGatedWaitingForHost",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-338",
+"tc": "TC_IF_NAPI_PCHK_IF_338",
+"iface": "duplexAgentHasGatedWaitingForHost",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-527",
+"tc": "TC_IF_NAPI_PCHK_IF_527",
+"iface": "duplexAgentHasGatedWaitingForHost",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-703",
+"tc": "TC_IF_NAPI_PCHK_IF_703",
+"iface": "duplexAgentHasGatedWaitingForHost",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-104",
+"tc": "TC_IF_NAPI_PCHK_IF_104",
+"iface": "duplexAgentListGatedWaitingForHost",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-344",
+"tc": "TC_IF_NAPI_PCHK_IF_344",
+"iface": "duplexAgentListGatedWaitingForHost",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-533",
+"tc": "TC_IF_NAPI_PCHK_IF_533",
+"iface": "duplexAgentListGatedWaitingForHost",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-709",
+"tc": "TC_IF_NAPI_PCHK_IF_709",
+"iface": "duplexAgentListGatedWaitingForHost",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-103",
+"tc": "TC_IF_NAPI_PCHK_IF_103",
+"iface": "duplexAgentListGatedApprovedForHost",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-343",
+"tc": "TC_IF_NAPI_PCHK_IF_343",
+"iface": "duplexAgentListGatedApprovedForHost",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-532",
+"tc": "TC_IF_NAPI_PCHK_IF_532",
+"iface": "duplexAgentListGatedApprovedForHost",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-708",
+"tc": "TC_IF_NAPI_PCHK_IF_708",
+"iface": "duplexAgentListGatedApprovedForHost",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-084",
+"tc": "TC_IF_NAPI_PCHK_IF_084",
+"iface": "duplexAgentClearGatedSession",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-327",
+"tc": "TC_IF_NAPI_PCHK_IF_327",
+"iface": "duplexAgentClearGatedSession",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-692",
+"tc": "TC_IF_NAPI_PCHK_IF_692",
+"iface": "duplexAgentClearGatedSession",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-974",
+"tc": "TC_IF_NAPI_PCHK_IF_974",
+"iface": "duplexAgentClearGatedSession",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-112",
+"tc": "TC_IF_NAPI_PCHK_IF_112",
+"iface": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-352",
+"tc": "TC_IF_NAPI_PCHK_IF_352",
+"iface": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-835",
+"tc": "TC_IF_NAPI_PCHK_IF_835",
+"iface": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-094",
+"tc": "TC_IF_NAPI_PCHK_IF_094",
+"iface": "duplexAgentGetDeferredHandoffTimeoutSeconds",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-115",
+"tc": "TC_IF_NAPI_PCHK_IF_115",
+"iface": "duplexAgentSetRemoteA2aCancelHandler",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-355",
+"tc": "TC_IF_NAPI_PCHK_IF_355",
+"iface": "duplexAgentSetRemoteA2aCancelHandler",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-718",
+"tc": "TC_IF_NAPI_PCHK_IF_718",
+"iface": "duplexAgentSetRemoteA2aCancelHandler",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-116",
+"tc": "TC_IF_NAPI_PCHK_IF_116",
+"iface": "duplexAgentSetReplyIdBindHandler",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-356",
+"tc": "TC_IF_NAPI_PCHK_IF_356",
+"iface": "duplexAgentSetReplyIdBindHandler",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-719",
+"tc": "TC_IF_NAPI_PCHK_IF_719",
+"iface": "duplexAgentSetReplyIdBindHandler",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-117",
+"tc": "TC_IF_NAPI_PCHK_IF_117",
+"iface": "duplexAgentSetStreamTaskBindHandler",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-357",
+"tc": "TC_IF_NAPI_PCHK_IF_357",
+"iface": "duplexAgentSetStreamTaskBindHandler",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-720",
+"tc": "TC_IF_NAPI_PCHK_IF_720",
+"iface": "duplexAgentSetStreamTaskBindHandler",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-110",
+"tc": "TC_IF_NAPI_PCHK_IF_110",
+"iface": "duplexAgentResolveToolExposurePolicy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-350",
+"tc": "TC_IF_NAPI_PCHK_IF_350",
+"iface": "duplexAgentResolveToolExposurePolicy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-715",
+"tc": "TC_IF_NAPI_PCHK_IF_715",
+"iface": "duplexAgentResolveToolExposurePolicy",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-083",
+"tc": "TC_IF_NAPI_PCHK_IF_083",
+"iface": "duplexAgentCancelAsyncTask",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-326",
+"tc": "TC_IF_NAPI_PCHK_IF_326",
+"iface": "duplexAgentCancelAsyncTask",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-691",
+"tc": "TC_IF_NAPI_PCHK_IF_691",
+"iface": "duplexAgentCancelAsyncTask",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-109",
+"tc": "TC_IF_NAPI_PCHK_IF_109",
+"iface": "duplexAgentResolveAsyncTaskProgress",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-349",
+"tc": "TC_IF_NAPI_PCHK_IF_349",
+"iface": "duplexAgentResolveAsyncTaskProgress",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-714",
+"tc": "TC_IF_NAPI_PCHK_IF_714",
+"iface": "duplexAgentResolveAsyncTaskProgress",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-089",
+"tc": "TC_IF_NAPI_PCHK_IF_089",
+"iface": "duplexAgentEmitAsyncTaskProgressSettled",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-332",
+"tc": "TC_IF_NAPI_PCHK_IF_332",
+"iface": "duplexAgentEmitAsyncTaskProgressSettled",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-523",
+"tc": "TC_IF_NAPI_PCHK_IF_523",
+"iface": "duplexAgentEmitAsyncTaskProgressSettled",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-697",
+"tc": "TC_IF_NAPI_PCHK_IF_697",
+"iface": "duplexAgentEmitAsyncTaskProgressSettled",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-111",
+"tc": "TC_IF_NAPI_PCHK_IF_111",
+"iface": "duplexAgentSetAsyncTaskDelegationId",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-351",
+"tc": "TC_IF_NAPI_PCHK_IF_351",
+"iface": "duplexAgentSetAsyncTaskDelegationId",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-537",
+"tc": "TC_IF_NAPI_PCHK_IF_537",
+"iface": "duplexAgentSetAsyncTaskDelegationId",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-716",
+"tc": "TC_IF_NAPI_PCHK_IF_716",
+"iface": "duplexAgentSetAsyncTaskDelegationId",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-219",
+"tc": "TC_IF_NAPI_PCHK_IF_219",
+"iface": "sessionWriteStream",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-453",
+"tc": "TC_IF_NAPI_PCHK_IF_453",
+"iface": "sessionWriteStream",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-602",
+"tc": "TC_IF_NAPI_PCHK_IF_602",
+"iface": "sessionWriteStream",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-792",
+"tc": "TC_IF_NAPI_PCHK_IF_792",
+"iface": "sessionWriteStream",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-215",
+"tc": "TC_IF_NAPI_PCHK_IF_215",
+"iface": "sessionGetEnv",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-449",
+"tc": "TC_IF_NAPI_PCHK_IF_449",
+"iface": "sessionGetEnv",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-598",
+"tc": "TC_IF_NAPI_PCHK_IF_598",
+"iface": "sessionGetEnv",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-788",
+"tc": "TC_IF_NAPI_PCHK_IF_788",
+"iface": "sessionGetEnv",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-216",
+"tc": "TC_IF_NAPI_PCHK_IF_216",
+"iface": "sessionGetState",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-450",
+"tc": "TC_IF_NAPI_PCHK_IF_450",
+"iface": "sessionGetState",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-599",
+"tc": "TC_IF_NAPI_PCHK_IF_599",
+"iface": "sessionGetState",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-789",
+"tc": "TC_IF_NAPI_PCHK_IF_789",
+"iface": "sessionGetState",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-218",
+"tc": "TC_IF_NAPI_PCHK_IF_218",
+"iface": "sessionUpdateState",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-452",
+"tc": "TC_IF_NAPI_PCHK_IF_452",
+"iface": "sessionUpdateState",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-601",
+"tc": "TC_IF_NAPI_PCHK_IF_601",
+"iface": "sessionUpdateState",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-791",
+"tc": "TC_IF_NAPI_PCHK_IF_791",
+"iface": "sessionUpdateState",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-217",
+"tc": "TC_IF_NAPI_PCHK_IF_217",
+"iface": "sessionMarkSuperseded",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-451",
+"tc": "TC_IF_NAPI_PCHK_IF_451",
+"iface": "sessionMarkSuperseded",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-600",
+"tc": "TC_IF_NAPI_PCHK_IF_600",
+"iface": "sessionMarkSuperseded",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-790",
+"tc": "TC_IF_NAPI_PCHK_IF_790",
+"iface": "sessionMarkSuperseded",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-197",
+"tc": "TC_IF_NAPI_PCHK_IF_197",
+"iface": "remoteAgentAccessCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-436",
+"tc": "TC_IF_NAPI_PCHK_IF_436",
+"iface": "remoteAgentAccessCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-589",
+"tc": "TC_IF_NAPI_PCHK_IF_589",
+"iface": "remoteAgentAccessCreate",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-777",
+"tc": "TC_IF_NAPI_PCHK_IF_777",
+"iface": "remoteAgentAccessCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-938",
+"tc": "TC_IF_NAPI_PCHK_IF_938",
+"iface": "remoteAgentAccessCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-958",
+"tc": "TC_IF_NAPI_PCHK_IF_958",
+"iface": "remoteAgentAccessCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-990",
+"tc": "TC_IF_NAPI_PCHK_IF_990",
+"iface": "remoteAgentAccessCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1041",
+"tc": "TC_IF_NAPI_PCHK_IF_1041",
+"iface": "remoteAgentAccessCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-199",
+"tc": "TC_IF_NAPI_PCHK_IF_199",
+"iface": "remoteAgentAccessInvoke",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-438",
+"tc": "TC_IF_NAPI_PCHK_IF_438",
+"iface": "remoteAgentAccessInvoke",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-590",
+"tc": "TC_IF_NAPI_PCHK_IF_590",
+"iface": "remoteAgentAccessInvoke",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-778",
+"tc": "TC_IF_NAPI_PCHK_IF_778",
+"iface": "remoteAgentAccessInvoke",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-899",
+"tc": "TC_IF_NAPI_PCHK_IF_899",
+"iface": "remoteAgentAccessInvoke",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-200",
+"tc": "TC_IF_NAPI_PCHK_IF_200",
+"iface": "remoteAgentAccessInvokeStreaming",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-439",
+"tc": "TC_IF_NAPI_PCHK_IF_439",
+"iface": "remoteAgentAccessInvokeStreaming",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-591",
+"tc": "TC_IF_NAPI_PCHK_IF_591",
+"iface": "remoteAgentAccessInvokeStreaming",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-779",
+"tc": "TC_IF_NAPI_PCHK_IF_779",
+"iface": "remoteAgentAccessInvokeStreaming",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-900",
+"tc": "TC_IF_NAPI_PCHK_IF_900",
+"iface": "remoteAgentAccessInvokeStreaming",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-196",
+"tc": "TC_IF_NAPI_PCHK_IF_196",
+"iface": "remoteAgentAccessCancel",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-435",
+"tc": "TC_IF_NAPI_PCHK_IF_435",
+"iface": "remoteAgentAccessCancel",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-588",
+"tc": "TC_IF_NAPI_PCHK_IF_588",
+"iface": "remoteAgentAccessCancel",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-776",
+"tc": "TC_IF_NAPI_PCHK_IF_776",
+"iface": "remoteAgentAccessCancel",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-897",
+"tc": "TC_IF_NAPI_PCHK_IF_897",
+"iface": "remoteAgentAccessCancel",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-201",
+"tc": "TC_IF_NAPI_PCHK_IF_201",
+"iface": "remoteAgentAccessStop",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-440",
+"tc": "TC_IF_NAPI_PCHK_IF_440",
+"iface": "remoteAgentAccessStop",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-901",
+"tc": "TC_IF_NAPI_PCHK_IF_901",
+"iface": "remoteAgentAccessStop",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-198",
+"tc": "TC_IF_NAPI_PCHK_IF_198",
+"iface": "remoteAgentAccessDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-437",
+"tc": "TC_IF_NAPI_PCHK_IF_437",
+"iface": "remoteAgentAccessDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-898",
+"tc": "TC_IF_NAPI_PCHK_IF_898",
+"iface": "remoteAgentAccessDestroy",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-031",
+"tc": "TC_IF_NAPI_PCHK_IF_031",
+"iface": "a2aServerStart",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-275",
+"tc": "TC_IF_NAPI_PCHK_IF_275",
+"iface": "a2aServerStart",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-492",
+"tc": "TC_IF_NAPI_PCHK_IF_492",
+"iface": "a2aServerStart",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-644",
+"tc": "TC_IF_NAPI_PCHK_IF_644",
+"iface": "a2aServerStart",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-924",
+"tc": "TC_IF_NAPI_PCHK_IF_924",
+"iface": "a2aServerStart",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-944",
+"tc": "TC_IF_NAPI_PCHK_IF_944",
+"iface": "a2aServerStart",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-964",
+"tc": "TC_IF_NAPI_PCHK_IF_964",
+"iface": "a2aServerStart",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1027",
+"tc": "TC_IF_NAPI_PCHK_IF_1027",
+"iface": "a2aServerStart",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-032",
+"tc": "TC_IF_NAPI_PCHK_IF_032",
+"iface": "a2aServerStop",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-276",
+"tc": "TC_IF_NAPI_PCHK_IF_276",
+"iface": "a2aServerStop",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-825",
+"tc": "TC_IF_NAPI_PCHK_IF_825",
+"iface": "a2aServerStop",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-026",
+"tc": "TC_IF_NAPI_PCHK_IF_026",
+"iface": "a2aServerIsRunning",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-270",
+"tc": "TC_IF_NAPI_PCHK_IF_270",
+"iface": "a2aServerIsRunning",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-823",
+"tc": "TC_IF_NAPI_PCHK_IF_823",
+"iface": "a2aServerIsRunning",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-028",
+"tc": "TC_IF_NAPI_PCHK_IF_028",
+"iface": "a2aServerRegisterHandler",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-272",
+"tc": "TC_IF_NAPI_PCHK_IF_272",
+"iface": "a2aServerRegisterHandler",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-490",
+"tc": "TC_IF_NAPI_PCHK_IF_490",
+"iface": "a2aServerRegisterHandler",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-641",
+"tc": "TC_IF_NAPI_PCHK_IF_641",
+"iface": "a2aServerRegisterHandler",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-824",
+"tc": "TC_IF_NAPI_PCHK_IF_824",
+"iface": "a2aServerRegisterHandler",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-033",
+"tc": "TC_IF_NAPI_PCHK_IF_033",
+"iface": "a2aServerUnregisterHandler",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-277",
+"tc": "TC_IF_NAPI_PCHK_IF_277",
+"iface": "a2aServerUnregisterHandler",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-645",
+"tc": "TC_IF_NAPI_PCHK_IF_645",
+"iface": "a2aServerUnregisterHandler",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-024",
+"tc": "TC_IF_NAPI_PCHK_IF_024",
+"iface": "a2aServerEmitStreamFrame",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-268",
+"tc": "TC_IF_NAPI_PCHK_IF_268",
+"iface": "a2aServerEmitStreamFrame",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-488",
+"tc": "TC_IF_NAPI_PCHK_IF_488",
+"iface": "a2aServerEmitStreamFrame",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-638",
+"tc": "TC_IF_NAPI_PCHK_IF_638",
+"iface": "a2aServerEmitStreamFrame",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-822",
+"tc": "TC_IF_NAPI_PCHK_IF_822",
+"iface": "a2aServerEmitStreamFrame",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-023",
+"tc": "TC_IF_NAPI_PCHK_IF_023",
+"iface": "a2aServerEmitStreamEnd",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-267",
+"tc": "TC_IF_NAPI_PCHK_IF_267",
+"iface": "a2aServerEmitStreamEnd",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-487",
+"tc": "TC_IF_NAPI_PCHK_IF_487",
+"iface": "a2aServerEmitStreamEnd",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-637",
+"tc": "TC_IF_NAPI_PCHK_IF_637",
+"iface": "a2aServerEmitStreamEnd",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-821",
+"tc": "TC_IF_NAPI_PCHK_IF_821",
+"iface": "a2aServerEmitStreamEnd",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-027",
+"tc": "TC_IF_NAPI_PCHK_IF_027",
+"iface": "a2aServerRegisterExecutor",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-271",
+"tc": "TC_IF_NAPI_PCHK_IF_271",
+"iface": "a2aServerRegisterExecutor",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-640",
+"tc": "TC_IF_NAPI_PCHK_IF_640",
+"iface": "a2aServerRegisterExecutor",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-029",
+"tc": "TC_IF_NAPI_PCHK_IF_029",
+"iface": "a2aServerSetTaskStoreInMemory",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-273",
+"tc": "TC_IF_NAPI_PCHK_IF_273",
+"iface": "a2aServerSetTaskStoreInMemory",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-642",
+"tc": "TC_IF_NAPI_PCHK_IF_642",
+"iface": "a2aServerSetTaskStoreInMemory",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-030",
+"tc": "TC_IF_NAPI_PCHK_IF_030",
+"iface": "a2aServerSetTaskStoreRedis",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-274",
+"tc": "TC_IF_NAPI_PCHK_IF_274",
+"iface": "a2aServerSetTaskStoreRedis",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-491",
+"tc": "TC_IF_NAPI_PCHK_IF_491",
+"iface": "a2aServerSetTaskStoreRedis",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-643",
+"tc": "TC_IF_NAPI_PCHK_IF_643",
+"iface": "a2aServerSetTaskStoreRedis",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-1022",
+"tc": "TC_IF_NAPI_PCHK_IF_1022",
+"iface": "a2aServerSetTaskStoreRedis",
+"mode": "combo_pm",
+"skip": ""
+},
+{
+"id": "PCK-025",
+"tc": "TC_IF_NAPI_PCHK_IF_025",
+"iface": "a2aServerHandleRequest",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-269",
+"tc": "TC_IF_NAPI_PCHK_IF_269",
+"iface": "a2aServerHandleRequest",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-489",
+"tc": "TC_IF_NAPI_PCHK_IF_489",
+"iface": "a2aServerHandleRequest",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-639",
+"tc": "TC_IF_NAPI_PCHK_IF_639",
+"iface": "a2aServerHandleRequest",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-021",
+"tc": "TC_IF_NAPI_PCHK_IF_021",
+"iface": "a2aServerCancelTaskExecution",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-265",
+"tc": "TC_IF_NAPI_PCHK_IF_265",
+"iface": "a2aServerCancelTaskExecution",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-635",
+"tc": "TC_IF_NAPI_PCHK_IF_635",
+"iface": "a2aServerCancelTaskExecution",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-019",
+"tc": "TC_IF_NAPI_PCHK_IF_019",
+"iface": "a2aServerBuildJsonRpcCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-263",
+"tc": "TC_IF_NAPI_PCHK_IF_263",
+"iface": "a2aServerBuildJsonRpcCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-633",
+"tc": "TC_IF_NAPI_PCHK_IF_633",
+"iface": "a2aServerBuildJsonRpcCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-020",
+"tc": "TC_IF_NAPI_PCHK_IF_020",
+"iface": "a2aServerBuildRequestContext",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-264",
+"tc": "TC_IF_NAPI_PCHK_IF_264",
+"iface": "a2aServerBuildRequestContext",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-485",
+"tc": "TC_IF_NAPI_PCHK_IF_485",
+"iface": "a2aServerBuildRequestContext",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-634",
+"tc": "TC_IF_NAPI_PCHK_IF_634",
+"iface": "a2aServerBuildRequestContext",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-022",
+"tc": "TC_IF_NAPI_PCHK_IF_022",
+"iface": "a2aServerConvertMessage",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-266",
+"tc": "TC_IF_NAPI_PCHK_IF_266",
+"iface": "a2aServerConvertMessage",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-486",
+"tc": "TC_IF_NAPI_PCHK_IF_486",
+"iface": "a2aServerConvertMessage",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-636",
+"tc": "TC_IF_NAPI_PCHK_IF_636",
+"iface": "a2aServerConvertMessage",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-004",
+"tc": "TC_IF_NAPI_PCHK_IF_004",
+"iface": "a2aCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-248",
+"tc": "TC_IF_NAPI_PCHK_IF_248",
+"iface": "a2aCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-621",
+"tc": "TC_IF_NAPI_PCHK_IF_621",
+"iface": "a2aCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-922",
+"tc": "TC_IF_NAPI_PCHK_IF_922",
+"iface": "a2aCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-942",
+"tc": "TC_IF_NAPI_PCHK_IF_942",
+"iface": "a2aCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-962",
+"tc": "TC_IF_NAPI_PCHK_IF_962",
+"iface": "a2aCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-996",
+"tc": "TC_IF_NAPI_PCHK_IF_996",
+"iface": "a2aCreate",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1004",
+"tc": "TC_IF_NAPI_PCHK_IF_1004",
+"iface": "a2aCreate",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-1025",
+"tc": "TC_IF_NAPI_PCHK_IF_1025",
+"iface": "a2aCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1070",
+"tc": "TC_IF_NAPI_PCHK_IF_1070",
+"iface": "a2aCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1071",
+"tc": "TC_IF_NAPI_PCHK_IF_1071",
+"iface": "a2aCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-005",
+"tc": "TC_IF_NAPI_PCHK_IF_005",
+"iface": "a2aDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-249",
+"tc": "TC_IF_NAPI_PCHK_IF_249",
+"iface": "a2aDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-814",
+"tc": "TC_IF_NAPI_PCHK_IF_814",
+"iface": "a2aDestroy",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-016",
+"tc": "TC_IF_NAPI_PCHK_IF_016",
+"iface": "a2aSendMessage",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-260",
+"tc": "TC_IF_NAPI_PCHK_IF_260",
+"iface": "a2aSendMessage",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-483",
+"tc": "TC_IF_NAPI_PCHK_IF_483",
+"iface": "a2aSendMessage",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-631",
+"tc": "TC_IF_NAPI_PCHK_IF_631",
+"iface": "a2aSendMessage",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-818",
+"tc": "TC_IF_NAPI_PCHK_IF_818",
+"iface": "a2aSendMessage",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1011",
+"tc": "TC_IF_NAPI_PCHK_IF_1011",
+"iface": "a2aSendMessage",
+"mode": "enc",
+"skip": ""
+},
+{
+"id": "PCK-1020",
+"tc": "TC_IF_NAPI_PCHK_IF_1020",
+"iface": "a2aSendMessage",
+"mode": "required_only",
+"skip": ""
+},
+{
+"id": "PCK-1045",
+"tc": "TC_IF_NAPI_PCHK_IF_1045",
+"iface": "a2aSendMessage",
+"mode": "errcode",
+"skip": ""
+},
+{
+"id": "PCK-1050",
+"tc": "TC_IF_NAPI_PCHK_IF_1050",
+"iface": "a2aSendMessage",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "PCK-011",
+"tc": "TC_IF_NAPI_PCHK_IF_011",
+"iface": "a2aGetTask",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-255",
+"tc": "TC_IF_NAPI_PCHK_IF_255",
+"iface": "a2aGetTask",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-481",
+"tc": "TC_IF_NAPI_PCHK_IF_481",
+"iface": "a2aGetTask",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-627",
+"tc": "TC_IF_NAPI_PCHK_IF_627",
+"iface": "a2aGetTask",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-816",
+"tc": "TC_IF_NAPI_PCHK_IF_816",
+"iface": "a2aGetTask",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1018",
+"tc": "TC_IF_NAPI_PCHK_IF_1018",
+"iface": "a2aGetTask",
+"mode": "required_only",
+"skip": ""
+},
+{
+"id": "PCK-003",
+"tc": "TC_IF_NAPI_PCHK_IF_003",
+"iface": "a2aCancelTask",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-247",
+"tc": "TC_IF_NAPI_PCHK_IF_247",
+"iface": "a2aCancelTask",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-479",
+"tc": "TC_IF_NAPI_PCHK_IF_479",
+"iface": "a2aCancelTask",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-620",
+"tc": "TC_IF_NAPI_PCHK_IF_620",
+"iface": "a2aCancelTask",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-813",
+"tc": "TC_IF_NAPI_PCHK_IF_813",
+"iface": "a2aCancelTask",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1016",
+"tc": "TC_IF_NAPI_PCHK_IF_1016",
+"iface": "a2aCancelTask",
+"mode": "required_only",
+"skip": ""
+},
+{
+"id": "PCK-017",
+"tc": "TC_IF_NAPI_PCHK_IF_017",
+"iface": "a2aSendStreamingStart",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-261",
+"tc": "TC_IF_NAPI_PCHK_IF_261",
+"iface": "a2aSendStreamingStart",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-484",
+"tc": "TC_IF_NAPI_PCHK_IF_484",
+"iface": "a2aSendStreamingStart",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-632",
+"tc": "TC_IF_NAPI_PCHK_IF_632",
+"iface": "a2aSendStreamingStart",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-819",
+"tc": "TC_IF_NAPI_PCHK_IF_819",
+"iface": "a2aSendStreamingStart",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-923",
+"tc": "TC_IF_NAPI_PCHK_IF_923",
+"iface": "a2aSendStreamingStart",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-943",
+"tc": "TC_IF_NAPI_PCHK_IF_943",
+"iface": "a2aSendStreamingStart",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-963",
+"tc": "TC_IF_NAPI_PCHK_IF_963",
+"iface": "a2aSendStreamingStart",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1021",
+"tc": "TC_IF_NAPI_PCHK_IF_1021",
+"iface": "a2aSendStreamingStart",
+"mode": "required_only",
+"skip": ""
+},
+{
+"id": "PCK-1026",
+"tc": "TC_IF_NAPI_PCHK_IF_1026",
+"iface": "a2aSendStreamingStart",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-014",
+"tc": "TC_IF_NAPI_PCHK_IF_014",
+"iface": "a2aPollEvent",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-258",
+"tc": "TC_IF_NAPI_PCHK_IF_258",
+"iface": "a2aPollEvent",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-482",
+"tc": "TC_IF_NAPI_PCHK_IF_482",
+"iface": "a2aPollEvent",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-817",
+"tc": "TC_IF_NAPI_PCHK_IF_817",
+"iface": "a2aPollEvent",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1019",
+"tc": "TC_IF_NAPI_PCHK_IF_1019",
+"iface": "a2aPollEvent",
+"mode": "required_only",
+"skip": ""
+},
+{
+"id": "PCK-018",
+"tc": "TC_IF_NAPI_PCHK_IF_018",
+"iface": "a2aSendStreamingStop",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-262",
+"tc": "TC_IF_NAPI_PCHK_IF_262",
+"iface": "a2aSendStreamingStop",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-820",
+"tc": "TC_IF_NAPI_PCHK_IF_820",
+"iface": "a2aSendStreamingStop",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-007",
+"tc": "TC_IF_NAPI_PCHK_IF_007",
+"iface": "a2aFetchAgentCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-251",
+"tc": "TC_IF_NAPI_PCHK_IF_251",
+"iface": "a2aFetchAgentCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-480",
+"tc": "TC_IF_NAPI_PCHK_IF_480",
+"iface": "a2aFetchAgentCard",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-623",
+"tc": "TC_IF_NAPI_PCHK_IF_623",
+"iface": "a2aFetchAgentCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-815",
+"tc": "TC_IF_NAPI_PCHK_IF_815",
+"iface": "a2aFetchAgentCard",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-1017",
+"tc": "TC_IF_NAPI_PCHK_IF_1017",
+"iface": "a2aFetchAgentCard",
+"mode": "required_only",
+"skip": ""
+},
+{
+"id": "PCK-012",
+"tc": "TC_IF_NAPI_PCHK_IF_012",
+"iface": "a2aMergeEvents",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-256",
+"tc": "TC_IF_NAPI_PCHK_IF_256",
+"iface": "a2aMergeEvents",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-628",
+"tc": "TC_IF_NAPI_PCHK_IF_628",
+"iface": "a2aMergeEvents",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-009",
+"tc": "TC_IF_NAPI_PCHK_IF_009",
+"iface": "a2aFromA2aResponse",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-253",
+"tc": "TC_IF_NAPI_PCHK_IF_253",
+"iface": "a2aFromA2aResponse",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-625",
+"tc": "TC_IF_NAPI_PCHK_IF_625",
+"iface": "a2aFromA2aResponse",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-015",
+"tc": "TC_IF_NAPI_PCHK_IF_015",
+"iface": "a2aResolveServiceBaseUrl",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-259",
+"tc": "TC_IF_NAPI_PCHK_IF_259",
+"iface": "a2aResolveServiceBaseUrl",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-630",
+"tc": "TC_IF_NAPI_PCHK_IF_630",
+"iface": "a2aResolveServiceBaseUrl",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-013",
+"tc": "TC_IF_NAPI_PCHK_IF_013",
+"iface": "a2aNormalizeJsonRpcUrl",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-257",
+"tc": "TC_IF_NAPI_PCHK_IF_257",
+"iface": "a2aNormalizeJsonRpcUrl",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-629",
+"tc": "TC_IF_NAPI_PCHK_IF_629",
+"iface": "a2aNormalizeJsonRpcUrl",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-010",
+"tc": "TC_IF_NAPI_PCHK_IF_010",
+"iface": "a2aFromAgentCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-254",
+"tc": "TC_IF_NAPI_PCHK_IF_254",
+"iface": "a2aFromAgentCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-626",
+"tc": "TC_IF_NAPI_PCHK_IF_626",
+"iface": "a2aFromAgentCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-002",
+"tc": "TC_IF_NAPI_PCHK_IF_002",
+"iface": "a2aBuildSendMessageRequest",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-246",
+"tc": "TC_IF_NAPI_PCHK_IF_246",
+"iface": "a2aBuildSendMessageRequest",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-619",
+"tc": "TC_IF_NAPI_PCHK_IF_619",
+"iface": "a2aBuildSendMessageRequest",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-008",
+"tc": "TC_IF_NAPI_PCHK_IF_008",
+"iface": "a2aFromA2aMessage",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-252",
+"tc": "TC_IF_NAPI_PCHK_IF_252",
+"iface": "a2aFromA2aMessage",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-624",
+"tc": "TC_IF_NAPI_PCHK_IF_624",
+"iface": "a2aFromA2aMessage",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-006",
+"tc": "TC_IF_NAPI_PCHK_IF_006",
+"iface": "a2aExtractTextFromParts",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-250",
+"tc": "TC_IF_NAPI_PCHK_IF_250",
+"iface": "a2aExtractTextFromParts",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-622",
+"tc": "TC_IF_NAPI_PCHK_IF_622",
+"iface": "a2aExtractTextFromParts",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-235",
+"tc": "TC_IF_NAPI_PCHK_IF_235",
+"iface": "workflowCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-469",
+"tc": "TC_IF_NAPI_PCHK_IF_469",
+"iface": "workflowCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-807",
+"tc": "TC_IF_NAPI_PCHK_IF_807",
+"iface": "workflowCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-941",
+"tc": "TC_IF_NAPI_PCHK_IF_941",
+"iface": "workflowCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-961",
+"tc": "TC_IF_NAPI_PCHK_IF_961",
+"iface": "workflowCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-994",
+"tc": "TC_IF_NAPI_PCHK_IF_994",
+"iface": "workflowCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1003",
+"tc": "TC_IF_NAPI_PCHK_IF_1003",
+"iface": "workflowCreate",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1010",
+"tc": "TC_IF_NAPI_PCHK_IF_1010",
+"iface": "workflowCreate",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-1044",
+"tc": "TC_IF_NAPI_PCHK_IF_1044",
+"iface": "workflowCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1072",
+"tc": "TC_IF_NAPI_PCHK_IF_1072",
+"iface": "workflowCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1073",
+"tc": "TC_IF_NAPI_PCHK_IF_1073",
+"iface": "workflowCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-236",
+"tc": "TC_IF_NAPI_PCHK_IF_236",
+"iface": "workflowDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-470",
+"tc": "TC_IF_NAPI_PCHK_IF_470",
+"iface": "workflowDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-913",
+"tc": "TC_IF_NAPI_PCHK_IF_913",
+"iface": "workflowDestroy",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-995",
+"tc": "TC_IF_NAPI_PCHK_IF_995",
+"iface": "workflowDestroy",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-238",
+"tc": "TC_IF_NAPI_PCHK_IF_238",
+"iface": "workflowGetCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-472",
+"tc": "TC_IF_NAPI_PCHK_IF_472",
+"iface": "workflowGetCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-915",
+"tc": "TC_IF_NAPI_PCHK_IF_915",
+"iface": "workflowGetCard",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-241",
+"tc": "TC_IF_NAPI_PCHK_IF_241",
+"iface": "workflowIsStreaming",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-475",
+"tc": "TC_IF_NAPI_PCHK_IF_475",
+"iface": "workflowIsStreaming",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-918",
+"tc": "TC_IF_NAPI_PCHK_IF_918",
+"iface": "workflowIsStreaming",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-239",
+"tc": "TC_IF_NAPI_PCHK_IF_239",
+"iface": "workflowGetEndCompId",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-473",
+"tc": "TC_IF_NAPI_PCHK_IF_473",
+"iface": "workflowGetEndCompId",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-916",
+"tc": "TC_IF_NAPI_PCHK_IF_916",
+"iface": "workflowGetEndCompId",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-243",
+"tc": "TC_IF_NAPI_PCHK_IF_243",
+"iface": "workflowSetStartComp",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-477",
+"tc": "TC_IF_NAPI_PCHK_IF_477",
+"iface": "workflowSetStartComp",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-616",
+"tc": "TC_IF_NAPI_PCHK_IF_616",
+"iface": "workflowSetStartComp",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-811",
+"tc": "TC_IF_NAPI_PCHK_IF_811",
+"iface": "workflowSetStartComp",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-920",
+"tc": "TC_IF_NAPI_PCHK_IF_920",
+"iface": "workflowSetStartComp",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-231",
+"tc": "TC_IF_NAPI_PCHK_IF_231",
+"iface": "workflowAddComponent",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-465",
+"tc": "TC_IF_NAPI_PCHK_IF_465",
+"iface": "workflowAddComponent",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-609",
+"tc": "TC_IF_NAPI_PCHK_IF_609",
+"iface": "workflowAddComponent",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-803",
+"tc": "TC_IF_NAPI_PCHK_IF_803",
+"iface": "workflowAddComponent",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-909",
+"tc": "TC_IF_NAPI_PCHK_IF_909",
+"iface": "workflowAddComponent",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-242",
+"tc": "TC_IF_NAPI_PCHK_IF_242",
+"iface": "workflowSetEndComp",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-476",
+"tc": "TC_IF_NAPI_PCHK_IF_476",
+"iface": "workflowSetEndComp",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-615",
+"tc": "TC_IF_NAPI_PCHK_IF_615",
+"iface": "workflowSetEndComp",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-810",
+"tc": "TC_IF_NAPI_PCHK_IF_810",
+"iface": "workflowSetEndComp",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-919",
+"tc": "TC_IF_NAPI_PCHK_IF_919",
+"iface": "workflowSetEndComp",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-233",
+"tc": "TC_IF_NAPI_PCHK_IF_233",
+"iface": "workflowAddConnection",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-467",
+"tc": "TC_IF_NAPI_PCHK_IF_467",
+"iface": "workflowAddConnection",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-611",
+"tc": "TC_IF_NAPI_PCHK_IF_611",
+"iface": "workflowAddConnection",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-805",
+"tc": "TC_IF_NAPI_PCHK_IF_805",
+"iface": "workflowAddConnection",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-911",
+"tc": "TC_IF_NAPI_PCHK_IF_911",
+"iface": "workflowAddConnection",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-234",
+"tc": "TC_IF_NAPI_PCHK_IF_234",
+"iface": "workflowAddStreamConnection",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-468",
+"tc": "TC_IF_NAPI_PCHK_IF_468",
+"iface": "workflowAddStreamConnection",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-612",
+"tc": "TC_IF_NAPI_PCHK_IF_612",
+"iface": "workflowAddStreamConnection",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-806",
+"tc": "TC_IF_NAPI_PCHK_IF_806",
+"iface": "workflowAddStreamConnection",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-912",
+"tc": "TC_IF_NAPI_PCHK_IF_912",
+"iface": "workflowAddStreamConnection",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-232",
+"tc": "TC_IF_NAPI_PCHK_IF_232",
+"iface": "workflowAddConditionalConnection",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-466",
+"tc": "TC_IF_NAPI_PCHK_IF_466",
+"iface": "workflowAddConditionalConnection",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-610",
+"tc": "TC_IF_NAPI_PCHK_IF_610",
+"iface": "workflowAddConditionalConnection",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-804",
+"tc": "TC_IF_NAPI_PCHK_IF_804",
+"iface": "workflowAddConditionalConnection",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-910",
+"tc": "TC_IF_NAPI_PCHK_IF_910",
+"iface": "workflowAddConditionalConnection",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-237",
+"tc": "TC_IF_NAPI_PCHK_IF_237",
+"iface": "workflowDraw",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-471",
+"tc": "TC_IF_NAPI_PCHK_IF_471",
+"iface": "workflowDraw",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-613",
+"tc": "TC_IF_NAPI_PCHK_IF_613",
+"iface": "workflowDraw",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-808",
+"tc": "TC_IF_NAPI_PCHK_IF_808",
+"iface": "workflowDraw",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-914",
+"tc": "TC_IF_NAPI_PCHK_IF_914",
+"iface": "workflowDraw",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-240",
+"tc": "TC_IF_NAPI_PCHK_IF_240",
+"iface": "workflowInvokeAsync",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-474",
+"tc": "TC_IF_NAPI_PCHK_IF_474",
+"iface": "workflowInvokeAsync",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-614",
+"tc": "TC_IF_NAPI_PCHK_IF_614",
+"iface": "workflowInvokeAsync",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-809",
+"tc": "TC_IF_NAPI_PCHK_IF_809",
+"iface": "workflowInvokeAsync",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-917",
+"tc": "TC_IF_NAPI_PCHK_IF_917",
+"iface": "workflowInvokeAsync",
+"mode": "nan_inf",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-244",
+"tc": "TC_IF_NAPI_PCHK_IF_244",
+"iface": "workflowStream",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-478",
+"tc": "TC_IF_NAPI_PCHK_IF_478",
+"iface": "workflowStream",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-617",
+"tc": "TC_IF_NAPI_PCHK_IF_617",
+"iface": "workflowStream",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-812",
+"tc": "TC_IF_NAPI_PCHK_IF_812",
+"iface": "workflowStream",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-921",
+"tc": "TC_IF_NAPI_PCHK_IF_921",
+"iface": "workflowStream",
+"mode": "nan_inf",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-167",
+"tc": "TC_IF_NAPI_PCHK_IF_167",
+"iface": "multiAgentCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-407",
+"tc": "TC_IF_NAPI_PCHK_IF_407",
+"iface": "multiAgentCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-758",
+"tc": "TC_IF_NAPI_PCHK_IF_758",
+"iface": "multiAgentCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-935",
+"tc": "TC_IF_NAPI_PCHK_IF_935",
+"iface": "multiAgentCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-955",
+"tc": "TC_IF_NAPI_PCHK_IF_955",
+"iface": "multiAgentCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-987",
+"tc": "TC_IF_NAPI_PCHK_IF_987",
+"iface": "multiAgentCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1038",
+"tc": "TC_IF_NAPI_PCHK_IF_1038",
+"iface": "multiAgentCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-168",
+"tc": "TC_IF_NAPI_PCHK_IF_168",
+"iface": "multiAgentDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-408",
+"tc": "TC_IF_NAPI_PCHK_IF_408",
+"iface": "multiAgentDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-871",
+"tc": "TC_IF_NAPI_PCHK_IF_871",
+"iface": "multiAgentDestroy",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-171",
+"tc": "TC_IF_NAPI_PCHK_IF_171",
+"iface": "multiAgentGetCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-411",
+"tc": "TC_IF_NAPI_PCHK_IF_411",
+"iface": "multiAgentGetCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-874",
+"tc": "TC_IF_NAPI_PCHK_IF_874",
+"iface": "multiAgentGetCard",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-166",
+"tc": "TC_IF_NAPI_PCHK_IF_166",
+"iface": "multiAgentConfigure",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-406",
+"tc": "TC_IF_NAPI_PCHK_IF_406",
+"iface": "multiAgentConfigure",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-571",
+"tc": "TC_IF_NAPI_PCHK_IF_571",
+"iface": "multiAgentConfigure",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-757",
+"tc": "TC_IF_NAPI_PCHK_IF_757",
+"iface": "multiAgentConfigure",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-870",
+"tc": "TC_IF_NAPI_PCHK_IF_870",
+"iface": "multiAgentConfigure",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-180",
+"tc": "TC_IF_NAPI_PCHK_IF_180",
+"iface": "multiAgentStart",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-420",
+"tc": "TC_IF_NAPI_PCHK_IF_420",
+"iface": "multiAgentStart",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-883",
+"tc": "TC_IF_NAPI_PCHK_IF_883",
+"iface": "multiAgentStart",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-936",
+"tc": "TC_IF_NAPI_PCHK_IF_936",
+"iface": "multiAgentStart",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-956",
+"tc": "TC_IF_NAPI_PCHK_IF_956",
+"iface": "multiAgentStart",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-988",
+"tc": "TC_IF_NAPI_PCHK_IF_988",
+"iface": "multiAgentStart",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1039",
+"tc": "TC_IF_NAPI_PCHK_IF_1039",
+"iface": "multiAgentStart",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-181",
+"tc": "TC_IF_NAPI_PCHK_IF_181",
+"iface": "multiAgentStop",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-421",
+"tc": "TC_IF_NAPI_PCHK_IF_421",
+"iface": "multiAgentStop",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-884",
+"tc": "TC_IF_NAPI_PCHK_IF_884",
+"iface": "multiAgentStop",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-174",
+"tc": "TC_IF_NAPI_PCHK_IF_174",
+"iface": "multiAgentIsRunning",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-414",
+"tc": "TC_IF_NAPI_PCHK_IF_414",
+"iface": "multiAgentIsRunning",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-877",
+"tc": "TC_IF_NAPI_PCHK_IF_877",
+"iface": "multiAgentIsRunning",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-165",
+"tc": "TC_IF_NAPI_PCHK_IF_165",
+"iface": "multiAgentAddAgent",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-405",
+"tc": "TC_IF_NAPI_PCHK_IF_405",
+"iface": "multiAgentAddAgent",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-570",
+"tc": "TC_IF_NAPI_PCHK_IF_570",
+"iface": "multiAgentAddAgent",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-756",
+"tc": "TC_IF_NAPI_PCHK_IF_756",
+"iface": "multiAgentAddAgent",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-869",
+"tc": "TC_IF_NAPI_PCHK_IF_869",
+"iface": "multiAgentAddAgent",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-178",
+"tc": "TC_IF_NAPI_PCHK_IF_178",
+"iface": "multiAgentRemoveAgent",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-418",
+"tc": "TC_IF_NAPI_PCHK_IF_418",
+"iface": "multiAgentRemoveAgent",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-576",
+"tc": "TC_IF_NAPI_PCHK_IF_576",
+"iface": "multiAgentRemoveAgent",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-763",
+"tc": "TC_IF_NAPI_PCHK_IF_763",
+"iface": "multiAgentRemoveAgent",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-881",
+"tc": "TC_IF_NAPI_PCHK_IF_881",
+"iface": "multiAgentRemoveAgent",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-175",
+"tc": "TC_IF_NAPI_PCHK_IF_175",
+"iface": "multiAgentListAgents",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-415",
+"tc": "TC_IF_NAPI_PCHK_IF_415",
+"iface": "multiAgentListAgents",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-878",
+"tc": "TC_IF_NAPI_PCHK_IF_878",
+"iface": "multiAgentListAgents",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-170",
+"tc": "TC_IF_NAPI_PCHK_IF_170",
+"iface": "multiAgentGetAgentCount",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-410",
+"tc": "TC_IF_NAPI_PCHK_IF_410",
+"iface": "multiAgentGetAgentCount",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-873",
+"tc": "TC_IF_NAPI_PCHK_IF_873",
+"iface": "multiAgentGetAgentCount",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-169",
+"tc": "TC_IF_NAPI_PCHK_IF_169",
+"iface": "multiAgentGetAgentCard",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-409",
+"tc": "TC_IF_NAPI_PCHK_IF_409",
+"iface": "multiAgentGetAgentCard",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-572",
+"tc": "TC_IF_NAPI_PCHK_IF_572",
+"iface": "multiAgentGetAgentCard",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-759",
+"tc": "TC_IF_NAPI_PCHK_IF_759",
+"iface": "multiAgentGetAgentCard",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-872",
+"tc": "TC_IF_NAPI_PCHK_IF_872",
+"iface": "multiAgentGetAgentCard",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-173",
+"tc": "TC_IF_NAPI_PCHK_IF_173",
+"iface": "multiAgentInvokeAsync",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-413",
+"tc": "TC_IF_NAPI_PCHK_IF_413",
+"iface": "multiAgentInvokeAsync",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-573",
+"tc": "TC_IF_NAPI_PCHK_IF_573",
+"iface": "multiAgentInvokeAsync",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-760",
+"tc": "TC_IF_NAPI_PCHK_IF_760",
+"iface": "multiAgentInvokeAsync",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-876",
+"tc": "TC_IF_NAPI_PCHK_IF_876",
+"iface": "multiAgentInvokeAsync",
+"mode": "nan_inf",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-182",
+"tc": "TC_IF_NAPI_PCHK_IF_182",
+"iface": "multiAgentStream",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-422",
+"tc": "TC_IF_NAPI_PCHK_IF_422",
+"iface": "multiAgentStream",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-578",
+"tc": "TC_IF_NAPI_PCHK_IF_578",
+"iface": "multiAgentStream",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-765",
+"tc": "TC_IF_NAPI_PCHK_IF_765",
+"iface": "multiAgentStream",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-885",
+"tc": "TC_IF_NAPI_PCHK_IF_885",
+"iface": "multiAgentStream",
+"mode": "nan_inf",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-179",
+"tc": "TC_IF_NAPI_PCHK_IF_179",
+"iface": "multiAgentSendAsync",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-419",
+"tc": "TC_IF_NAPI_PCHK_IF_419",
+"iface": "multiAgentSendAsync",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-577",
+"tc": "TC_IF_NAPI_PCHK_IF_577",
+"iface": "multiAgentSendAsync",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-764",
+"tc": "TC_IF_NAPI_PCHK_IF_764",
+"iface": "multiAgentSendAsync",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-882",
+"tc": "TC_IF_NAPI_PCHK_IF_882",
+"iface": "multiAgentSendAsync",
+"mode": "nan_inf",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-177",
+"tc": "TC_IF_NAPI_PCHK_IF_177",
+"iface": "multiAgentPublish",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-417",
+"tc": "TC_IF_NAPI_PCHK_IF_417",
+"iface": "multiAgentPublish",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-575",
+"tc": "TC_IF_NAPI_PCHK_IF_575",
+"iface": "multiAgentPublish",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-762",
+"tc": "TC_IF_NAPI_PCHK_IF_762",
+"iface": "multiAgentPublish",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-880",
+"tc": "TC_IF_NAPI_PCHK_IF_880",
+"iface": "multiAgentPublish",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-183",
+"tc": "TC_IF_NAPI_PCHK_IF_183",
+"iface": "multiAgentSubscribe",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-423",
+"tc": "TC_IF_NAPI_PCHK_IF_423",
+"iface": "multiAgentSubscribe",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-579",
+"tc": "TC_IF_NAPI_PCHK_IF_579",
+"iface": "multiAgentSubscribe",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-766",
+"tc": "TC_IF_NAPI_PCHK_IF_766",
+"iface": "multiAgentSubscribe",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-886",
+"tc": "TC_IF_NAPI_PCHK_IF_886",
+"iface": "multiAgentSubscribe",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-184",
+"tc": "TC_IF_NAPI_PCHK_IF_184",
+"iface": "multiAgentUnsubscribe",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-424",
+"tc": "TC_IF_NAPI_PCHK_IF_424",
+"iface": "multiAgentUnsubscribe",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-580",
+"tc": "TC_IF_NAPI_PCHK_IF_580",
+"iface": "multiAgentUnsubscribe",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-767",
+"tc": "TC_IF_NAPI_PCHK_IF_767",
+"iface": "multiAgentUnsubscribe",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-887",
+"tc": "TC_IF_NAPI_PCHK_IF_887",
+"iface": "multiAgentUnsubscribe",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-176",
+"tc": "TC_IF_NAPI_PCHK_IF_176",
+"iface": "multiAgentListSubscriptions",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-416",
+"tc": "TC_IF_NAPI_PCHK_IF_416",
+"iface": "multiAgentListSubscriptions",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-574",
+"tc": "TC_IF_NAPI_PCHK_IF_574",
+"iface": "multiAgentListSubscriptions",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-761",
+"tc": "TC_IF_NAPI_PCHK_IF_761",
+"iface": "multiAgentListSubscriptions",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-879",
+"tc": "TC_IF_NAPI_PCHK_IF_879",
+"iface": "multiAgentListSubscriptions",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-172",
+"tc": "TC_IF_NAPI_PCHK_IF_172",
+"iface": "multiAgentGetSubscriptionCount",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-412",
+"tc": "TC_IF_NAPI_PCHK_IF_412",
+"iface": "multiAgentGetSubscriptionCount",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-875",
+"tc": "TC_IF_NAPI_PCHK_IF_875",
+"iface": "multiAgentGetSubscriptionCount",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-155",
+"tc": "TC_IF_NAPI_PCHK_IF_155",
+"iface": "modelCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-395",
+"tc": "TC_IF_NAPI_PCHK_IF_395",
+"iface": "modelCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-562",
+"tc": "TC_IF_NAPI_PCHK_IF_562",
+"iface": "modelCreate",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-746",
+"tc": "TC_IF_NAPI_PCHK_IF_746",
+"iface": "modelCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-934",
+"tc": "TC_IF_NAPI_PCHK_IF_934",
+"iface": "modelCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-954",
+"tc": "TC_IF_NAPI_PCHK_IF_954",
+"iface": "modelCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-986",
+"tc": "TC_IF_NAPI_PCHK_IF_986",
+"iface": "modelCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1037",
+"tc": "TC_IF_NAPI_PCHK_IF_1037",
+"iface": "modelCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1074",
+"tc": "TC_IF_NAPI_PCHK_IF_1074",
+"iface": "modelCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1075",
+"tc": "TC_IF_NAPI_PCHK_IF_1075",
+"iface": "modelCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-161",
+"tc": "TC_IF_NAPI_PCHK_IF_161",
+"iface": "modelInvoke",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-401",
+"tc": "TC_IF_NAPI_PCHK_IF_401",
+"iface": "modelInvoke",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-567",
+"tc": "TC_IF_NAPI_PCHK_IF_567",
+"iface": "modelInvoke",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-752",
+"tc": "TC_IF_NAPI_PCHK_IF_752",
+"iface": "modelInvoke",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-1015",
+"tc": "TC_IF_NAPI_PCHK_IF_1015",
+"iface": "modelInvoke",
+"mode": "enc",
+"skip": ""
+},
+{
+"id": "PCK-1024",
+"tc": "TC_IF_NAPI_PCHK_IF_1024",
+"iface": "modelInvoke",
+"mode": "combo_pm",
+"skip": ""
+},
+{
+"id": "PCK-1055",
+"tc": "TC_IF_NAPI_PCHK_IF_1055",
+"iface": "modelInvoke",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "PCK-1059",
+"tc": "TC_IF_NAPI_PCHK_IF_1059",
+"iface": "modelInvoke",
+"mode": "concurrent",
+"skip": ""
+},
+{
+"id": "PCK-163",
+"tc": "TC_IF_NAPI_PCHK_IF_163",
+"iface": "modelStream",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-403",
+"tc": "TC_IF_NAPI_PCHK_IF_403",
+"iface": "modelStream",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-569",
+"tc": "TC_IF_NAPI_PCHK_IF_569",
+"iface": "modelStream",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-754",
+"tc": "TC_IF_NAPI_PCHK_IF_754",
+"iface": "modelStream",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-156",
+"tc": "TC_IF_NAPI_PCHK_IF_156",
+"iface": "modelDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-396",
+"tc": "TC_IF_NAPI_PCHK_IF_396",
+"iface": "modelDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-747",
+"tc": "TC_IF_NAPI_PCHK_IF_747",
+"iface": "modelDestroy",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-158",
+"tc": "TC_IF_NAPI_PCHK_IF_158",
+"iface": "modelGenerateImage",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-398",
+"tc": "TC_IF_NAPI_PCHK_IF_398",
+"iface": "modelGenerateImage",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-564",
+"tc": "TC_IF_NAPI_PCHK_IF_564",
+"iface": "modelGenerateImage",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-749",
+"tc": "TC_IF_NAPI_PCHK_IF_749",
+"iface": "modelGenerateImage",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-159",
+"tc": "TC_IF_NAPI_PCHK_IF_159",
+"iface": "modelGenerateSpeech",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-399",
+"tc": "TC_IF_NAPI_PCHK_IF_399",
+"iface": "modelGenerateSpeech",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-565",
+"tc": "TC_IF_NAPI_PCHK_IF_565",
+"iface": "modelGenerateSpeech",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-750",
+"tc": "TC_IF_NAPI_PCHK_IF_750",
+"iface": "modelGenerateSpeech",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-160",
+"tc": "TC_IF_NAPI_PCHK_IF_160",
+"iface": "modelGenerateVideo",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-400",
+"tc": "TC_IF_NAPI_PCHK_IF_400",
+"iface": "modelGenerateVideo",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-566",
+"tc": "TC_IF_NAPI_PCHK_IF_566",
+"iface": "modelGenerateVideo",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-751",
+"tc": "TC_IF_NAPI_PCHK_IF_751",
+"iface": "modelGenerateVideo",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-868",
+"tc": "TC_IF_NAPI_PCHK_IF_868",
+"iface": "modelGenerateVideo",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-154",
+"tc": "TC_IF_NAPI_PCHK_IF_154",
+"iface": "modelCallIdSet",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-394",
+"tc": "TC_IF_NAPI_PCHK_IF_394",
+"iface": "modelCallIdSet",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-745",
+"tc": "TC_IF_NAPI_PCHK_IF_745",
+"iface": "modelCallIdSet",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-153",
+"tc": "TC_IF_NAPI_PCHK_IF_153",
+"iface": "modelCallIdGet",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-393",
+"tc": "TC_IF_NAPI_PCHK_IF_393",
+"iface": "modelCallIdGet",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-744",
+"tc": "TC_IF_NAPI_PCHK_IF_744",
+"iface": "modelCallIdGet",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-152",
+"tc": "TC_IF_NAPI_PCHK_IF_152",
+"iface": "modelCallIdClear",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-392",
+"tc": "TC_IF_NAPI_PCHK_IF_392",
+"iface": "modelCallIdClear",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-743",
+"tc": "TC_IF_NAPI_PCHK_IF_743",
+"iface": "modelCallIdClear",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-162",
+"tc": "TC_IF_NAPI_PCHK_IF_162",
+"iface": "modelRegisterCustom",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-402",
+"tc": "TC_IF_NAPI_PCHK_IF_402",
+"iface": "modelRegisterCustom",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-568",
+"tc": "TC_IF_NAPI_PCHK_IF_568",
+"iface": "modelRegisterCustom",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-753",
+"tc": "TC_IF_NAPI_PCHK_IF_753",
+"iface": "modelRegisterCustom",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-157",
+"tc": "TC_IF_NAPI_PCHK_IF_157",
+"iface": "modelEmitCustomEvent",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-397",
+"tc": "TC_IF_NAPI_PCHK_IF_397",
+"iface": "modelEmitCustomEvent",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-563",
+"tc": "TC_IF_NAPI_PCHK_IF_563",
+"iface": "modelEmitCustomEvent",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-748",
+"tc": "TC_IF_NAPI_PCHK_IF_748",
+"iface": "modelEmitCustomEvent",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-164",
+"tc": "TC_IF_NAPI_PCHK_IF_164",
+"iface": "modelUnregisterCustom",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-404",
+"tc": "TC_IF_NAPI_PCHK_IF_404",
+"iface": "modelUnregisterCustom",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-755",
+"tc": "TC_IF_NAPI_PCHK_IF_755",
+"iface": "modelUnregisterCustom",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-133",
+"tc": "TC_IF_NAPI_PCHK_IF_133",
+"iface": "mcpCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-373",
+"tc": "TC_IF_NAPI_PCHK_IF_373",
+"iface": "mcpCreate",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-734",
+"tc": "TC_IF_NAPI_PCHK_IF_734",
+"iface": "mcpCreate",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-932",
+"tc": "TC_IF_NAPI_PCHK_IF_932",
+"iface": "mcpCreate",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-952",
+"tc": "TC_IF_NAPI_PCHK_IF_952",
+"iface": "mcpCreate",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-984",
+"tc": "TC_IF_NAPI_PCHK_IF_984",
+"iface": "mcpCreate",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1002",
+"tc": "TC_IF_NAPI_PCHK_IF_1002",
+"iface": "mcpCreate",
+"mode": "dupkey",
+"skip": ""
+},
+{
+"id": "PCK-1009",
+"tc": "TC_IF_NAPI_PCHK_IF_1009",
+"iface": "mcpCreate",
+"mode": "topshape",
+"skip": ""
+},
+{
+"id": "PCK-1035",
+"tc": "TC_IF_NAPI_PCHK_IF_1035",
+"iface": "mcpCreate",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1058",
+"tc": "TC_IF_NAPI_PCHK_IF_1058",
+"iface": "mcpCreate",
+"mode": "concurrent",
+"skip": ""
+},
+{
+"id": "PCK-1076",
+"tc": "TC_IF_NAPI_PCHK_IF_1076",
+"iface": "mcpCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1077",
+"tc": "TC_IF_NAPI_PCHK_IF_1077",
+"iface": "mcpCreate",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-132",
+"tc": "TC_IF_NAPI_PCHK_IF_132",
+"iface": "mcpConnect",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-372",
+"tc": "TC_IF_NAPI_PCHK_IF_372",
+"iface": "mcpConnect",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-551",
+"tc": "TC_IF_NAPI_PCHK_IF_551",
+"iface": "mcpConnect",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-850",
+"tc": "TC_IF_NAPI_PCHK_IF_850",
+"iface": "mcpConnect",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-931",
+"tc": "TC_IF_NAPI_PCHK_IF_931",
+"iface": "mcpConnect",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-951",
+"tc": "TC_IF_NAPI_PCHK_IF_951",
+"iface": "mcpConnect",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-983",
+"tc": "TC_IF_NAPI_PCHK_IF_983",
+"iface": "mcpConnect",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1034",
+"tc": "TC_IF_NAPI_PCHK_IF_1034",
+"iface": "mcpConnect",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1049",
+"tc": "TC_IF_NAPI_PCHK_IF_1049",
+"iface": "mcpConnect",
+"mode": "errcode",
+"skip": ""
+},
+{
+"id": "PCK-135",
+"tc": "TC_IF_NAPI_PCHK_IF_135",
+"iface": "mcpDisconnect",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-375",
+"tc": "TC_IF_NAPI_PCHK_IF_375",
+"iface": "mcpDisconnect",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-552",
+"tc": "TC_IF_NAPI_PCHK_IF_552",
+"iface": "mcpDisconnect",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-852",
+"tc": "TC_IF_NAPI_PCHK_IF_852",
+"iface": "mcpDisconnect",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-136",
+"tc": "TC_IF_NAPI_PCHK_IF_136",
+"iface": "mcpListTools",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-376",
+"tc": "TC_IF_NAPI_PCHK_IF_376",
+"iface": "mcpListTools",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-553",
+"tc": "TC_IF_NAPI_PCHK_IF_553",
+"iface": "mcpListTools",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-853",
+"tc": "TC_IF_NAPI_PCHK_IF_853",
+"iface": "mcpListTools",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-131",
+"tc": "TC_IF_NAPI_PCHK_IF_131",
+"iface": "mcpCallTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-371",
+"tc": "TC_IF_NAPI_PCHK_IF_371",
+"iface": "mcpCallTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-550",
+"tc": "TC_IF_NAPI_PCHK_IF_550",
+"iface": "mcpCallTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-733",
+"tc": "TC_IF_NAPI_PCHK_IF_733",
+"iface": "mcpCallTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-849",
+"tc": "TC_IF_NAPI_PCHK_IF_849",
+"iface": "mcpCallTool",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-137",
+"tc": "TC_IF_NAPI_PCHK_IF_137",
+"iface": "mcpSendCustomRequest",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-377",
+"tc": "TC_IF_NAPI_PCHK_IF_377",
+"iface": "mcpSendCustomRequest",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-554",
+"tc": "TC_IF_NAPI_PCHK_IF_554",
+"iface": "mcpSendCustomRequest",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-735",
+"tc": "TC_IF_NAPI_PCHK_IF_735",
+"iface": "mcpSendCustomRequest",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-854",
+"tc": "TC_IF_NAPI_PCHK_IF_854",
+"iface": "mcpSendCustomRequest",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-134",
+"tc": "TC_IF_NAPI_PCHK_IF_134",
+"iface": "mcpDestroy",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-374",
+"tc": "TC_IF_NAPI_PCHK_IF_374",
+"iface": "mcpDestroy",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-851",
+"tc": "TC_IF_NAPI_PCHK_IF_851",
+"iface": "mcpDestroy",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-129",
+"tc": "TC_IF_NAPI_PCHK_IF_129",
+"iface": "mcpAttachToAgent",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-369",
+"tc": "TC_IF_NAPI_PCHK_IF_369",
+"iface": "mcpAttachToAgent",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-548",
+"tc": "TC_IF_NAPI_PCHK_IF_548",
+"iface": "mcpAttachToAgent",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-731",
+"tc": "TC_IF_NAPI_PCHK_IF_731",
+"iface": "mcpAttachToAgent",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-847",
+"tc": "TC_IF_NAPI_PCHK_IF_847",
+"iface": "mcpAttachToAgent",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-130",
+"tc": "TC_IF_NAPI_PCHK_IF_130",
+"iface": "mcpAttachToAgentAsync",
+"mode": "extra",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-370",
+"tc": "TC_IF_NAPI_PCHK_IF_370",
+"iface": "mcpAttachToAgentAsync",
+"mode": "undef_null",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-549",
+"tc": "TC_IF_NAPI_PCHK_IF_549",
+"iface": "mcpAttachToAgentAsync",
+"mode": "swap",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-732",
+"tc": "TC_IF_NAPI_PCHK_IF_732",
+"iface": "mcpAttachToAgentAsync",
+"mode": "wrapper",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-848",
+"tc": "TC_IF_NAPI_PCHK_IF_848",
+"iface": "mcpAttachToAgentAsync",
+"mode": "nan_inf",
+"skip": "tsfn 豁免"
+},
+{
+"id": "PCK-138",
+"tc": "TC_IF_NAPI_PCHK_IF_138",
+"iface": "memoryCreateMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-378",
+"tc": "TC_IF_NAPI_PCHK_IF_378",
+"iface": "memoryCreateMem0Provider",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-555",
+"tc": "TC_IF_NAPI_PCHK_IF_555",
+"iface": "memoryCreateMem0Provider",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-736",
+"tc": "TC_IF_NAPI_PCHK_IF_736",
+"iface": "memoryCreateMem0Provider",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-933",
+"tc": "TC_IF_NAPI_PCHK_IF_933",
+"iface": "memoryCreateMem0Provider",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-953",
+"tc": "TC_IF_NAPI_PCHK_IF_953",
+"iface": "memoryCreateMem0Provider",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-985",
+"tc": "TC_IF_NAPI_PCHK_IF_985",
+"iface": "memoryCreateMem0Provider",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1036",
+"tc": "TC_IF_NAPI_PCHK_IF_1036",
+"iface": "memoryCreateMem0Provider",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-1078",
+"tc": "TC_IF_NAPI_PCHK_IF_1078",
+"iface": "memoryCreateMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-1079",
+"tc": "TC_IF_NAPI_PCHK_IF_1079",
+"iface": "memoryCreateMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-139",
+"tc": "TC_IF_NAPI_PCHK_IF_139",
+"iface": "memoryDestroyMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-379",
+"tc": "TC_IF_NAPI_PCHK_IF_379",
+"iface": "memoryDestroyMem0Provider",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-855",
+"tc": "TC_IF_NAPI_PCHK_IF_855",
+"iface": "memoryDestroyMem0Provider",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-144",
+"tc": "TC_IF_NAPI_PCHK_IF_144",
+"iface": "memoryInitializeMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-384",
+"tc": "TC_IF_NAPI_PCHK_IF_384",
+"iface": "memoryInitializeMem0Provider",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-557",
+"tc": "TC_IF_NAPI_PCHK_IF_557",
+"iface": "memoryInitializeMem0Provider",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-738",
+"tc": "TC_IF_NAPI_PCHK_IF_738",
+"iface": "memoryInitializeMem0Provider",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-860",
+"tc": "TC_IF_NAPI_PCHK_IF_860",
+"iface": "memoryInitializeMem0Provider",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-140",
+"tc": "TC_IF_NAPI_PCHK_IF_140",
+"iface": "memoryGetMem0ProviderName",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-380",
+"tc": "TC_IF_NAPI_PCHK_IF_380",
+"iface": "memoryGetMem0ProviderName",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-856",
+"tc": "TC_IF_NAPI_PCHK_IF_856",
+"iface": "memoryGetMem0ProviderName",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-145",
+"tc": "TC_IF_NAPI_PCHK_IF_145",
+"iface": "memoryIsMem0ProviderAvailable",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-385",
+"tc": "TC_IF_NAPI_PCHK_IF_385",
+"iface": "memoryIsMem0ProviderAvailable",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-861",
+"tc": "TC_IF_NAPI_PCHK_IF_861",
+"iface": "memoryIsMem0ProviderAvailable",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-146",
+"tc": "TC_IF_NAPI_PCHK_IF_146",
+"iface": "memoryIsMem0ProviderInitialized",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-386",
+"tc": "TC_IF_NAPI_PCHK_IF_386",
+"iface": "memoryIsMem0ProviderInitialized",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-862",
+"tc": "TC_IF_NAPI_PCHK_IF_862",
+"iface": "memoryIsMem0ProviderInitialized",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-142",
+"tc": "TC_IF_NAPI_PCHK_IF_142",
+"iface": "memoryGetMem0ProviderToolSchemas",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-382",
+"tc": "TC_IF_NAPI_PCHK_IF_382",
+"iface": "memoryGetMem0ProviderToolSchemas",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-858",
+"tc": "TC_IF_NAPI_PCHK_IF_858",
+"iface": "memoryGetMem0ProviderToolSchemas",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-141",
+"tc": "TC_IF_NAPI_PCHK_IF_141",
+"iface": "memoryGetMem0ProviderSystemPromptBlock",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-381",
+"tc": "TC_IF_NAPI_PCHK_IF_381",
+"iface": "memoryGetMem0ProviderSystemPromptBlock",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-857",
+"tc": "TC_IF_NAPI_PCHK_IF_857",
+"iface": "memoryGetMem0ProviderSystemPromptBlock",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-143",
+"tc": "TC_IF_NAPI_PCHK_IF_143",
+"iface": "memoryHandleMem0ProviderToolCall",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-383",
+"tc": "TC_IF_NAPI_PCHK_IF_383",
+"iface": "memoryHandleMem0ProviderToolCall",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-556",
+"tc": "TC_IF_NAPI_PCHK_IF_556",
+"iface": "memoryHandleMem0ProviderToolCall",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-737",
+"tc": "TC_IF_NAPI_PCHK_IF_737",
+"iface": "memoryHandleMem0ProviderToolCall",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-859",
+"tc": "TC_IF_NAPI_PCHK_IF_859",
+"iface": "memoryHandleMem0ProviderToolCall",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-148",
+"tc": "TC_IF_NAPI_PCHK_IF_148",
+"iface": "memoryPrefetchMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-388",
+"tc": "TC_IF_NAPI_PCHK_IF_388",
+"iface": "memoryPrefetchMem0Provider",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-559",
+"tc": "TC_IF_NAPI_PCHK_IF_559",
+"iface": "memoryPrefetchMem0Provider",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-740",
+"tc": "TC_IF_NAPI_PCHK_IF_740",
+"iface": "memoryPrefetchMem0Provider",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-864",
+"tc": "TC_IF_NAPI_PCHK_IF_864",
+"iface": "memoryPrefetchMem0Provider",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-151",
+"tc": "TC_IF_NAPI_PCHK_IF_151",
+"iface": "memorySyncMem0ProviderTurn",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-391",
+"tc": "TC_IF_NAPI_PCHK_IF_391",
+"iface": "memorySyncMem0ProviderTurn",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-561",
+"tc": "TC_IF_NAPI_PCHK_IF_561",
+"iface": "memorySyncMem0ProviderTurn",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-742",
+"tc": "TC_IF_NAPI_PCHK_IF_742",
+"iface": "memorySyncMem0ProviderTurn",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-867",
+"tc": "TC_IF_NAPI_PCHK_IF_867",
+"iface": "memorySyncMem0ProviderTurn",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-147",
+"tc": "TC_IF_NAPI_PCHK_IF_147",
+"iface": "memoryNotifyMem0ProviderSessionEnd",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-387",
+"tc": "TC_IF_NAPI_PCHK_IF_387",
+"iface": "memoryNotifyMem0ProviderSessionEnd",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-558",
+"tc": "TC_IF_NAPI_PCHK_IF_558",
+"iface": "memoryNotifyMem0ProviderSessionEnd",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-739",
+"tc": "TC_IF_NAPI_PCHK_IF_739",
+"iface": "memoryNotifyMem0ProviderSessionEnd",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-863",
+"tc": "TC_IF_NAPI_PCHK_IF_863",
+"iface": "memoryNotifyMem0ProviderSessionEnd",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-150",
+"tc": "TC_IF_NAPI_PCHK_IF_150",
+"iface": "memoryShutdownMem0Provider",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-390",
+"tc": "TC_IF_NAPI_PCHK_IF_390",
+"iface": "memoryShutdownMem0Provider",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-866",
+"tc": "TC_IF_NAPI_PCHK_IF_866",
+"iface": "memoryShutdownMem0Provider",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-191",
+"tc": "TC_IF_NAPI_PCHK_IF_191",
+"iface": "pluginGetAbiVersion",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-188",
+"tc": "TC_IF_NAPI_PCHK_IF_188",
+"iface": "pluginCreateManager",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-428",
+"tc": "TC_IF_NAPI_PCHK_IF_428",
+"iface": "pluginCreateManager",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-771",
+"tc": "TC_IF_NAPI_PCHK_IF_771",
+"iface": "pluginCreateManager",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-937",
+"tc": "TC_IF_NAPI_PCHK_IF_937",
+"iface": "pluginCreateManager",
+"mode": "loop_ok",
+"skip": ""
+},
+{
+"id": "PCK-957",
+"tc": "TC_IF_NAPI_PCHK_IF_957",
+"iface": "pluginCreateManager",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "PCK-989",
+"tc": "TC_IF_NAPI_PCHK_IF_989",
+"iface": "pluginCreateManager",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "PCK-1040",
+"tc": "TC_IF_NAPI_PCHK_IF_1040",
+"iface": "pluginCreateManager",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "PCK-194",
+"tc": "TC_IF_NAPI_PCHK_IF_194",
+"iface": "pluginLoadSlots",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-433",
+"tc": "TC_IF_NAPI_PCHK_IF_433",
+"iface": "pluginLoadSlots",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-586",
+"tc": "TC_IF_NAPI_PCHK_IF_586",
+"iface": "pluginLoadSlots",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-774",
+"tc": "TC_IF_NAPI_PCHK_IF_774",
+"iface": "pluginLoadSlots",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-895",
+"tc": "TC_IF_NAPI_PCHK_IF_895",
+"iface": "pluginLoadSlots",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-192",
+"tc": "TC_IF_NAPI_PCHK_IF_192",
+"iface": "pluginGetExternalLibrary",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-431",
+"tc": "TC_IF_NAPI_PCHK_IF_431",
+"iface": "pluginGetExternalLibrary",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-584",
+"tc": "TC_IF_NAPI_PCHK_IF_584",
+"iface": "pluginGetExternalLibrary",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-772",
+"tc": "TC_IF_NAPI_PCHK_IF_772",
+"iface": "pluginGetExternalLibrary",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-893",
+"tc": "TC_IF_NAPI_PCHK_IF_893",
+"iface": "pluginGetExternalLibrary",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-190",
+"tc": "TC_IF_NAPI_PCHK_IF_190",
+"iface": "pluginDestroyManager",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-430",
+"tc": "TC_IF_NAPI_PCHK_IF_430",
+"iface": "pluginDestroyManager",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-892",
+"tc": "TC_IF_NAPI_PCHK_IF_892",
+"iface": "pluginDestroyManager",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-187",
+"tc": "TC_IF_NAPI_PCHK_IF_187",
+"iface": "pluginCreateInstance",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-427",
+"tc": "TC_IF_NAPI_PCHK_IF_427",
+"iface": "pluginCreateInstance",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-583",
+"tc": "TC_IF_NAPI_PCHK_IF_583",
+"iface": "pluginCreateInstance",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-770",
+"tc": "TC_IF_NAPI_PCHK_IF_770",
+"iface": "pluginCreateInstance",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-890",
+"tc": "TC_IF_NAPI_PCHK_IF_890",
+"iface": "pluginCreateInstance",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-193",
+"tc": "TC_IF_NAPI_PCHK_IF_193",
+"iface": "pluginInitializeInstance",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-432",
+"tc": "TC_IF_NAPI_PCHK_IF_432",
+"iface": "pluginInitializeInstance",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-585",
+"tc": "TC_IF_NAPI_PCHK_IF_585",
+"iface": "pluginInitializeInstance",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-773",
+"tc": "TC_IF_NAPI_PCHK_IF_773",
+"iface": "pluginInitializeInstance",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-894",
+"tc": "TC_IF_NAPI_PCHK_IF_894",
+"iface": "pluginInitializeInstance",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-186",
+"tc": "TC_IF_NAPI_PCHK_IF_186",
+"iface": "pluginCompact",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-426",
+"tc": "TC_IF_NAPI_PCHK_IF_426",
+"iface": "pluginCompact",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-582",
+"tc": "TC_IF_NAPI_PCHK_IF_582",
+"iface": "pluginCompact",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-769",
+"tc": "TC_IF_NAPI_PCHK_IF_769",
+"iface": "pluginCompact",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-889",
+"tc": "TC_IF_NAPI_PCHK_IF_889",
+"iface": "pluginCompact",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-185",
+"tc": "TC_IF_NAPI_PCHK_IF_185",
+"iface": "pluginAssemble",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-425",
+"tc": "TC_IF_NAPI_PCHK_IF_425",
+"iface": "pluginAssemble",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-581",
+"tc": "TC_IF_NAPI_PCHK_IF_581",
+"iface": "pluginAssemble",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-768",
+"tc": "TC_IF_NAPI_PCHK_IF_768",
+"iface": "pluginAssemble",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-888",
+"tc": "TC_IF_NAPI_PCHK_IF_888",
+"iface": "pluginAssemble",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-195",
+"tc": "TC_IF_NAPI_PCHK_IF_195",
+"iface": "pluginSearchTool",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-434",
+"tc": "TC_IF_NAPI_PCHK_IF_434",
+"iface": "pluginSearchTool",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-587",
+"tc": "TC_IF_NAPI_PCHK_IF_587",
+"iface": "pluginSearchTool",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-775",
+"tc": "TC_IF_NAPI_PCHK_IF_775",
+"iface": "pluginSearchTool",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-896",
+"tc": "TC_IF_NAPI_PCHK_IF_896",
+"iface": "pluginSearchTool",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-189",
+"tc": "TC_IF_NAPI_PCHK_IF_189",
+"iface": "pluginDestroyInstance",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-429",
+"tc": "TC_IF_NAPI_PCHK_IF_429",
+"iface": "pluginDestroyInstance",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-891",
+"tc": "TC_IF_NAPI_PCHK_IF_891",
+"iface": "pluginDestroyInstance",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "PCK-001",
+"tc": "TC_IF_NAPI_PCHK_IF_001",
+"iface": "a2aAppendJsonRpcPath",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-245",
+"tc": "TC_IF_NAPI_PCHK_IF_245",
+"iface": "a2aAppendJsonRpcPath",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-618",
+"tc": "TC_IF_NAPI_PCHK_IF_618",
+"iface": "a2aAppendJsonRpcPath",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-149",
+"tc": "TC_IF_NAPI_PCHK_IF_149",
+"iface": "memoryQueueMem0ProviderPrefetch",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "PCK-389",
+"tc": "TC_IF_NAPI_PCHK_IF_389",
+"iface": "memoryQueueMem0ProviderPrefetch",
+"mode": "undef_null",
+"skip": ""
+},
+{
+"id": "PCK-560",
+"tc": "TC_IF_NAPI_PCHK_IF_560",
+"iface": "memoryQueueMem0ProviderPrefetch",
+"mode": "swap",
+"skip": ""
+},
+{
+"id": "PCK-741",
+"tc": "TC_IF_NAPI_PCHK_IF_741",
+"iface": "memoryQueueMem0ProviderPrefetch",
+"mode": "wrapper",
+"skip": ""
+},
+{
+"id": "PCK-865",
+"tc": "TC_IF_NAPI_PCHK_IF_865",
+"iface": "memoryQueueMem0ProviderPrefetch",
+"mode": "nan_inf",
+"skip": ""
+},
+{
+"id": "NDT-211",
+"tc": "TC_IF_NAPI_DATA_IF_211",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-212",
+"tc": "TC_IF_NAPI_DATA_IF_212",
+"iface": "kvConnect",
+"mode": "normal",
+"skip": ""
+},
+{
+"id": "NDT-213",
+"tc": "TC_IF_NAPI_DATA_IF_213",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-214",
+"tc": "TC_IF_NAPI_DATA_IF_214",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-215",
+"tc": "TC_IF_NAPI_DATA_IF_215",
+"iface": "kvConnect",
+"mode": "extra",
+"skip": ""
+},
+{
+"id": "NDT-216",
+"tc": "TC_IF_NAPI_DATA_IF_216",
+"iface": "kvConnect",
+"mode": "normal",
+"skip": ""
+},
+{
+"id": "NDT-217",
+"tc": "TC_IF_NAPI_DATA_IF_217",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-218",
+"tc": "TC_IF_NAPI_DATA_IF_218",
+"iface": "kvConnect",
+"mode": "loop",
+"skip": ""
+},
+{
+"id": "NDT-219",
+"tc": "TC_IF_NAPI_DATA_IF_219",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-220",
+"tc": "TC_IF_NAPI_DATA_IF_220",
+"iface": "kvConnect",
+"mode": "idem",
+"skip": ""
+},
+{
+"id": "NDT-221",
+"tc": "TC_IF_NAPI_DATA_IF_221",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-222",
+"tc": "TC_IF_NAPI_DATA_IF_222",
+"iface": "kvConnect",
+"mode": "safeint",
+"skip": ""
+},
+{
+"id": "NDT-223",
+"tc": "TC_IF_NAPI_DATA_IF_223",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-224",
+"tc": "TC_IF_NAPI_DATA_IF_224",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-225",
+"tc": "TC_IF_NAPI_DATA_IF_225",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-226",
+"tc": "TC_IF_NAPI_DATA_IF_226",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-227",
+"tc": "TC_IF_NAPI_DATA_IF_227",
+"iface": "kvConnect",
+"mode": "scale",
+"skip": ""
+},
+{
+"id": "NDT-228",
+"tc": "TC_IF_NAPI_DATA_IF_228",
+"iface": "kvConnect",
+"mode": "loop_fail",
+"skip": ""
+},
+{
+"id": "NDT-229",
+"tc": "TC_IF_NAPI_DATA_IF_229",
+"iface": "kvConnect",
+"mode": "concurrent",
+"skip": ""
+},
+{
+"id": "NDT-230",
+"tc": "TC_IF_NAPI_DATA_IF_230",
+"iface": "kvConnect",
+"mode": "multi",
+"skip": ""
+},
+{
+"id": "NDT-231",
+"tc": "TC_IF_NAPI_DATA_IF_231",
+"iface": "kvConnect",
+"mode": "normal",
+"skip": ""
+}
+]

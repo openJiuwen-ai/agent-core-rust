@@ -1,0 +1,1202 @@
+[
+ {
+  "id": "SKP-0001",
+  "tc": "TC_IF_NAPI_A2A_IF_028",
+  "fn": "a2aServerHandleRequest",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0002",
+  "tc": "TC_IF_NAPI_A2A_IF_029",
+  "fn": "a2aServerHandleRequest",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0003",
+  "tc": "TC_IF_NAPI_AGENT_IF_076",
+  "fn": "runnerAddCallbackTool",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0004",
+  "tc": "TC_IF_NAPI_AGENT_IF_099",
+  "fn": "controllerExtractAnswer",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0005",
+  "tc": "TC_IF_NAPI_AGENT_IF_102",
+  "fn": "controllerExtractChunkAnswer",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0006",
+  "tc": "TC_IF_NAPI_CAP_IF_040",
+  "fn": "mcpAttachToAgent",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0007",
+  "tc": "TC_IF_NAPI_DATA_IF_116",
+  "fn": "contextAddMessages",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0008",
+  "tc": "TC_IF_NAPI_DATA_IF_174",
+  "fn": "sysOperationSearchFiles",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0009",
+  "tc": "TC_IF_NAPI_DATA_IF_231",
+  "fn": "kvConnect",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0010",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_025",
+  "fn": "duplexAgentStream",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0011",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_094",
+  "fn": "duplexAgentCancelAsyncTask",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0012",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_096",
+  "fn": "duplexAgentResolveAsyncTaskProgress",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0013",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_098",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0014",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_127",
+  "fn": "remoteAgentAccessCancel",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0015",
+  "tc": "TC_IF_NAPI_ORCH_IF_049",
+  "fn": "multiAgentConfigure",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0016",
+  "tc": "TC_IF_NAPI_ORCH_IF_062",
+  "fn": "multiAgentRemoveAgent",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0017",
+  "tc": "TC_IF_NAPI_ORCH_IF_080",
+  "fn": "multiAgentPublish",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0018",
+  "tc": "TC_IF_NAPI_ORCH_IF_085",
+  "fn": "multiAgentUnsubscribe",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0019",
+  "tc": "TC_IF_NAPI_PCHK_IF_1080",
+  "fn": "kvDeleteBatch",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0020",
+  "tc": "TC_IF_NAPI_SUPP_IF_363",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0021",
+  "tc": "TC_IF_NAPI_SUPP_IF_364",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0022",
+  "tc": "TC_IF_NAPI_SUPP_IF_365",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0023",
+  "tc": "TC_IF_NAPI_SUPP_IF_366",
+  "fn": "duplexAgentCanExecuteGatedToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0024",
+  "tc": "TC_IF_NAPI_SUPP_IF_383",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0025",
+  "tc": "TC_IF_NAPI_SUPP_IF_384",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0026",
+  "tc": "TC_IF_NAPI_SUPP_IF_385",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0027",
+  "tc": "TC_IF_NAPI_SUPP_IF_386",
+  "fn": "duplexAgentEmitAsyncTaskProgressSettled",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0028",
+  "tc": "TC_IF_NAPI_SUPP_IF_407",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0029",
+  "tc": "TC_IF_NAPI_SUPP_IF_408",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0030",
+  "tc": "TC_IF_NAPI_SUPP_IF_409",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0031",
+  "tc": "TC_IF_NAPI_SUPP_IF_410",
+  "fn": "duplexAgentHasGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0032",
+  "tc": "TC_IF_NAPI_SUPP_IF_415",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0033",
+  "tc": "TC_IF_NAPI_SUPP_IF_416",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0034",
+  "tc": "TC_IF_NAPI_SUPP_IF_417",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0035",
+  "tc": "TC_IF_NAPI_SUPP_IF_418",
+  "fn": "duplexAgentIsGatedToolCallApproved",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0036",
+  "tc": "TC_IF_NAPI_SUPP_IF_419",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0037",
+  "tc": "TC_IF_NAPI_SUPP_IF_420",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0038",
+  "tc": "TC_IF_NAPI_SUPP_IF_421",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0039",
+  "tc": "TC_IF_NAPI_SUPP_IF_422",
+  "fn": "duplexAgentIsGatedToolCallWaiting",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0040",
+  "tc": "TC_IF_NAPI_SUPP_IF_423",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0041",
+  "tc": "TC_IF_NAPI_SUPP_IF_424",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0042",
+  "tc": "TC_IF_NAPI_SUPP_IF_425",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0043",
+  "tc": "TC_IF_NAPI_SUPP_IF_426",
+  "fn": "duplexAgentListGatedApprovedForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0044",
+  "tc": "TC_IF_NAPI_SUPP_IF_427",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0045",
+  "tc": "TC_IF_NAPI_SUPP_IF_428",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0046",
+  "tc": "TC_IF_NAPI_SUPP_IF_429",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0047",
+  "tc": "TC_IF_NAPI_SUPP_IF_430",
+  "fn": "duplexAgentListGatedWaitingForHost",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0048",
+  "tc": "TC_IF_NAPI_SUPP_IF_431",
+  "fn": "duplexAgentListResumableGatedToolCalls",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0049",
+  "tc": "TC_IF_NAPI_SUPP_IF_432",
+  "fn": "duplexAgentListResumableGatedToolCalls",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0050",
+  "tc": "TC_IF_NAPI_SUPP_IF_433",
+  "fn": "duplexAgentListResumableGatedToolCalls",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0051",
+  "tc": "TC_IF_NAPI_SUPP_IF_434",
+  "fn": "duplexAgentListResumableGatedToolCalls",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0052",
+  "tc": "TC_IF_NAPI_SUPP_IF_439",
+  "fn": "duplexAgentResolveAsyncTaskProgress",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0053",
+  "tc": "TC_IF_NAPI_SUPP_IF_440",
+  "fn": "duplexAgentResolveAsyncTaskProgress",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0054",
+  "tc": "TC_IF_NAPI_SUPP_IF_441",
+  "fn": "duplexAgentResolveAsyncTaskProgress",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0055",
+  "tc": "TC_IF_NAPI_SUPP_IF_442",
+  "fn": "duplexAgentResolveAsyncTaskProgress",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0056",
+  "tc": "TC_IF_NAPI_SUPP_IF_443",
+  "fn": "duplexAgentResolveToolExposurePolicy",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0057",
+  "tc": "TC_IF_NAPI_SUPP_IF_444",
+  "fn": "duplexAgentResolveToolExposurePolicy",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0058",
+  "tc": "TC_IF_NAPI_SUPP_IF_445",
+  "fn": "duplexAgentResolveToolExposurePolicy",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0059",
+  "tc": "TC_IF_NAPI_SUPP_IF_446",
+  "fn": "duplexAgentResolveToolExposurePolicy",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0060",
+  "tc": "TC_IF_NAPI_SUPP_IF_447",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0061",
+  "tc": "TC_IF_NAPI_SUPP_IF_448",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0062",
+  "tc": "TC_IF_NAPI_SUPP_IF_449",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0063",
+  "tc": "TC_IF_NAPI_SUPP_IF_450",
+  "fn": "duplexAgentSetAsyncTaskDelegationId",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0064",
+  "tc": "TC_IF_NAPI_SUPP_IF_451",
+  "fn": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0065",
+  "tc": "TC_IF_NAPI_SUPP_IF_452",
+  "fn": "duplexAgentSetDeferredHandoffTimeoutSeconds",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0066",
+  "tc": "TC_IF_NAPI_SUPP_IF_453",
+  "fn": "duplexAgentSetGatedReleaseTimeoutMs",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0067",
+  "tc": "TC_IF_NAPI_SUPP_IF_454",
+  "fn": "duplexAgentSetGatedReleaseTimeoutMs",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0068",
+  "tc": "TC_IF_NAPI_SUPP_IF_456",
+  "fn": "duplexAgentSetRemoteA2aCancelHandler",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0069",
+  "tc": "TC_IF_NAPI_SUPP_IF_457",
+  "fn": "duplexAgentSetReplyIdBindHandler",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0070",
+  "tc": "TC_IF_NAPI_SUPP_IF_458",
+  "fn": "duplexAgentSetStreamTaskBindHandler",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0071",
+  "tc": "TC_IF_NAPI_SUPP_IF_479",
+  "fn": "memoryGetMem0ProviderSystemPromptBlock",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0072",
+  "tc": "TC_IF_NAPI_SUPP_IF_480",
+  "fn": "memoryGetMem0ProviderSystemPromptBlock",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0073",
+  "tc": "TC_IF_NAPI_SUPP_IF_481",
+  "fn": "memoryGetMem0ProviderToolSchemas",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0074",
+  "tc": "TC_IF_NAPI_SUPP_IF_482",
+  "fn": "memoryGetMem0ProviderToolSchemas",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0075",
+  "tc": "TC_IF_NAPI_SUPP_IF_483",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0076",
+  "tc": "TC_IF_NAPI_SUPP_IF_484",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0077",
+  "tc": "TC_IF_NAPI_SUPP_IF_485",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0078",
+  "tc": "TC_IF_NAPI_SUPP_IF_486",
+  "fn": "memoryHandleMem0ProviderToolCall",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0079",
+  "tc": "TC_IF_NAPI_SUPP_IF_493",
+  "fn": "memoryIsMem0ProviderInitialized",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0080",
+  "tc": "TC_IF_NAPI_SUPP_IF_494",
+  "fn": "memoryIsMem0ProviderInitialized",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0081",
+  "tc": "TC_IF_NAPI_SUPP_IF_495",
+  "fn": "memoryNotifyMem0ProviderSessionEnd",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0082",
+  "tc": "TC_IF_NAPI_SUPP_IF_496",
+  "fn": "memoryNotifyMem0ProviderSessionEnd",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0083",
+  "tc": "TC_IF_NAPI_SUPP_IF_497",
+  "fn": "memoryNotifyMem0ProviderSessionEnd",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0084",
+  "tc": "TC_IF_NAPI_SUPP_IF_498",
+  "fn": "memoryNotifyMem0ProviderSessionEnd",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0085",
+  "tc": "TC_IF_NAPI_SUPP_IF_691",
+  "fn": "workflowAddConditionalConnection",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0086",
+  "tc": "TC_IF_NAPI_SUPP_IF_692",
+  "fn": "workflowAddConditionalConnection",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0087",
+  "tc": "TC_IF_NAPI_SUPP_IF_693",
+  "fn": "workflowAddConditionalConnection",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0088",
+  "tc": "TC_IF_NAPI_SUPP_IF_694",
+  "fn": "workflowAddConditionalConnection",
+  "is_tsfn": false
+ },
+ {
+  "id": "SKP-0089",
+  "tc": "TC_IF_NAPI_AGENT_IF_091",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0090",
+  "tc": "TC_IF_NAPI_AGENT_IF_092",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0091",
+  "tc": "TC_IF_NAPI_AGENT_IF_093",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0092",
+  "tc": "TC_IF_NAPI_AGENT_IF_094",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0093",
+  "tc": "TC_IF_NAPI_CAP_IF_022",
+  "fn": "modelEmitCustomEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0094",
+  "tc": "TC_IF_NAPI_CAP_IF_041",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0095",
+  "tc": "TC_IF_NAPI_CAP_IF_042",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0096",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_042",
+  "fn": "duplexAgentSetLivePushHandler",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0097",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_043",
+  "fn": "duplexAgentSetLivePushHandler",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0098",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_044",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0099",
+  "tc": "TC_IF_NAPI_DUPLEX_IF_045",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0100",
+  "tc": "TC_IF_NAPI_ORCH_IF_030",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0101",
+  "tc": "TC_IF_NAPI_ORCH_IF_031",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0102",
+  "tc": "TC_IF_NAPI_ORCH_IF_032",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0103",
+  "tc": "TC_IF_NAPI_ORCH_IF_033",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0104",
+  "tc": "TC_IF_NAPI_ORCH_IF_034",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0105",
+  "tc": "TC_IF_NAPI_ORCH_IF_035",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0106",
+  "tc": "TC_IF_NAPI_ORCH_IF_036",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0107",
+  "tc": "TC_IF_NAPI_ORCH_IF_037",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0108",
+  "tc": "TC_IF_NAPI_ORCH_IF_070",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0109",
+  "tc": "TC_IF_NAPI_ORCH_IF_071",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0110",
+  "tc": "TC_IF_NAPI_ORCH_IF_072",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0111",
+  "tc": "TC_IF_NAPI_ORCH_IF_073",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0112",
+  "tc": "TC_IF_NAPI_ORCH_IF_074",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0113",
+  "tc": "TC_IF_NAPI_ORCH_IF_075",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0114",
+  "tc": "TC_IF_NAPI_ORCH_IF_076",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0115",
+  "tc": "TC_IF_NAPI_ORCH_IF_077",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0116",
+  "tc": "TC_IF_NAPI_ORCH_IF_078",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0117",
+  "tc": "TC_IF_NAPI_ORCH_IF_079",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0118",
+  "tc": "TC_IF_NAPI_PCHK_IF_078",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0119",
+  "tc": "TC_IF_NAPI_PCHK_IF_079",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0120",
+  "tc": "TC_IF_NAPI_PCHK_IF_091",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0121",
+  "tc": "TC_IF_NAPI_PCHK_IF_114",
+  "fn": "duplexAgentSetLivePushHandler",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0122",
+  "tc": "TC_IF_NAPI_PCHK_IF_130",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0123",
+  "tc": "TC_IF_NAPI_PCHK_IF_157",
+  "fn": "modelEmitCustomEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0124",
+  "tc": "TC_IF_NAPI_PCHK_IF_173",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0125",
+  "tc": "TC_IF_NAPI_PCHK_IF_179",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0126",
+  "tc": "TC_IF_NAPI_PCHK_IF_182",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0127",
+  "tc": "TC_IF_NAPI_PCHK_IF_240",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0128",
+  "tc": "TC_IF_NAPI_PCHK_IF_244",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0129",
+  "tc": "TC_IF_NAPI_PCHK_IF_321",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0130",
+  "tc": "TC_IF_NAPI_PCHK_IF_322",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0131",
+  "tc": "TC_IF_NAPI_PCHK_IF_334",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0132",
+  "tc": "TC_IF_NAPI_PCHK_IF_354",
+  "fn": "duplexAgentSetLivePushHandler",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0133",
+  "tc": "TC_IF_NAPI_PCHK_IF_370",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0134",
+  "tc": "TC_IF_NAPI_PCHK_IF_397",
+  "fn": "modelEmitCustomEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0135",
+  "tc": "TC_IF_NAPI_PCHK_IF_413",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0136",
+  "tc": "TC_IF_NAPI_PCHK_IF_419",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0137",
+  "tc": "TC_IF_NAPI_PCHK_IF_422",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0138",
+  "tc": "TC_IF_NAPI_PCHK_IF_474",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0139",
+  "tc": "TC_IF_NAPI_PCHK_IF_478",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0140",
+  "tc": "TC_IF_NAPI_PCHK_IF_515",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0141",
+  "tc": "TC_IF_NAPI_PCHK_IF_516",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0142",
+  "tc": "TC_IF_NAPI_PCHK_IF_525",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0143",
+  "tc": "TC_IF_NAPI_PCHK_IF_549",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0144",
+  "tc": "TC_IF_NAPI_PCHK_IF_563",
+  "fn": "modelEmitCustomEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0145",
+  "tc": "TC_IF_NAPI_PCHK_IF_573",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0146",
+  "tc": "TC_IF_NAPI_PCHK_IF_577",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0147",
+  "tc": "TC_IF_NAPI_PCHK_IF_578",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0148",
+  "tc": "TC_IF_NAPI_PCHK_IF_614",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0149",
+  "tc": "TC_IF_NAPI_PCHK_IF_617",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0150",
+  "tc": "TC_IF_NAPI_PCHK_IF_686",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0151",
+  "tc": "TC_IF_NAPI_PCHK_IF_687",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0152",
+  "tc": "TC_IF_NAPI_PCHK_IF_699",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0153",
+  "tc": "TC_IF_NAPI_PCHK_IF_717",
+  "fn": "duplexAgentSetLivePushHandler",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0154",
+  "tc": "TC_IF_NAPI_PCHK_IF_732",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0155",
+  "tc": "TC_IF_NAPI_PCHK_IF_748",
+  "fn": "modelEmitCustomEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0156",
+  "tc": "TC_IF_NAPI_PCHK_IF_760",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0157",
+  "tc": "TC_IF_NAPI_PCHK_IF_764",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0158",
+  "tc": "TC_IF_NAPI_PCHK_IF_765",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0159",
+  "tc": "TC_IF_NAPI_PCHK_IF_809",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0160",
+  "tc": "TC_IF_NAPI_PCHK_IF_812",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0161",
+  "tc": "TC_IF_NAPI_PCHK_IF_848",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0162",
+  "tc": "TC_IF_NAPI_PCHK_IF_876",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0163",
+  "tc": "TC_IF_NAPI_PCHK_IF_882",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0164",
+  "tc": "TC_IF_NAPI_PCHK_IF_885",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0165",
+  "tc": "TC_IF_NAPI_PCHK_IF_917",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0166",
+  "tc": "TC_IF_NAPI_PCHK_IF_921",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0167",
+  "tc": "TC_IF_NAPI_SUPP_IF_055",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0168",
+  "tc": "TC_IF_NAPI_SUPP_IF_056",
+  "fn": "workflowInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0169",
+  "tc": "TC_IF_NAPI_SUPP_IF_059",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0170",
+  "tc": "TC_IF_NAPI_SUPP_IF_060",
+  "fn": "multiAgentInvokeAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0171",
+  "tc": "TC_IF_NAPI_SUPP_IF_132",
+  "fn": "modelEmitCustomEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0172",
+  "tc": "TC_IF_NAPI_SUPP_IF_351",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0173",
+  "tc": "TC_IF_NAPI_SUPP_IF_352",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0174",
+  "tc": "TC_IF_NAPI_SUPP_IF_353",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0175",
+  "tc": "TC_IF_NAPI_SUPP_IF_354",
+  "fn": "controllerInvoke",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0176",
+  "tc": "TC_IF_NAPI_SUPP_IF_355",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0177",
+  "tc": "TC_IF_NAPI_SUPP_IF_356",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0178",
+  "tc": "TC_IF_NAPI_SUPP_IF_357",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0179",
+  "tc": "TC_IF_NAPI_SUPP_IF_358",
+  "fn": "controllerStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0180",
+  "tc": "TC_IF_NAPI_SUPP_IF_391",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0181",
+  "tc": "TC_IF_NAPI_SUPP_IF_392",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0182",
+  "tc": "TC_IF_NAPI_SUPP_IF_393",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0183",
+  "tc": "TC_IF_NAPI_SUPP_IF_394",
+  "fn": "duplexAgentForwardHostEvent",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0184",
+  "tc": "TC_IF_NAPI_SUPP_IF_455",
+  "fn": "duplexAgentSetLivePushHandler",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0185",
+  "tc": "TC_IF_NAPI_SUPP_IF_463",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0186",
+  "tc": "TC_IF_NAPI_SUPP_IF_464",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0187",
+  "tc": "TC_IF_NAPI_SUPP_IF_465",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0188",
+  "tc": "TC_IF_NAPI_SUPP_IF_466",
+  "fn": "mcpAttachToAgentAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0189",
+  "tc": "TC_IF_NAPI_SUPP_IF_553",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0190",
+  "tc": "TC_IF_NAPI_SUPP_IF_554",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0191",
+  "tc": "TC_IF_NAPI_SUPP_IF_555",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0192",
+  "tc": "TC_IF_NAPI_SUPP_IF_556",
+  "fn": "multiAgentSendAsync",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0193",
+  "tc": "TC_IF_NAPI_SUPP_IF_561",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0194",
+  "tc": "TC_IF_NAPI_SUPP_IF_562",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0195",
+  "tc": "TC_IF_NAPI_SUPP_IF_563",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0196",
+  "tc": "TC_IF_NAPI_SUPP_IF_564",
+  "fn": "multiAgentStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0197",
+  "tc": "TC_IF_NAPI_SUPP_IF_723",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0198",
+  "tc": "TC_IF_NAPI_SUPP_IF_724",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0199",
+  "tc": "TC_IF_NAPI_SUPP_IF_725",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ },
+ {
+  "id": "SKP-0200",
+  "tc": "TC_IF_NAPI_SUPP_IF_726",
+  "fn": "workflowStream",
+  "is_tsfn": true
+ }
+]

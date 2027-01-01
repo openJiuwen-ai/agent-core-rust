@@ -1,0 +1,1905 @@
+# ============================================================
+# Test Case Bundle — NAPI 编排面（workflow/multiAgent）
+# design: openspec/tests/design/interface/napi_orch.md (TSD_IF_NAPI_ORCH_20261117)
+# generated_by: inline (interface_test_design 内联生成，testcase_gen 检测到即跳过)
+# 执行环境: HarmonyOS 设备/模拟器 + ArkTS ohostest 测试壳（hdc 部署）
+# fixture: stub server（成员模型）+ runnerStart 先行（multiAgent 全局前置 Q-04）+ 错误注入执行器（Q-08）
+# 口径注记:
+#   - 三键信封（120700/120701/120600/120601/120603/120602）
+#   - form A 帧协议：started → chunk/stream_error → 终帧 stream_end
+#   - workflow 无同步执行面（有意改写，死锁规避）
+#   - 实测留痕用例 record 断言不预设码值；构图 comp 形状占位（Q-01）
+# ============================================================
+bundle_info:
+  bundle_id: TCB_IF_NAPI_ORCH_20261117
+  design_id: TSD_IF_NAPI_ORCH_20261117
+  category: interface
+  extend_of: ""
+  version: 1.0.0
+  generated_at: 2026-11-17
+  generated_by: inline
+  code_root: "src/tests/arkts/tests/if/napi_orch/"
+
+testcases:
+
+  # ============== 域一 workflow (TP-IF-001~037) ==============
+  - tc_id: TC_IF_NAPI_ORCH_IF_001
+    testpoint_ref: TP-IF-001
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, create]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "调用 workflowCreate"
+        input: { cardJson: '{"id":"wf-1","name":"测试流","description":"簇⑤a"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_002
+    testpoint_ref: TP-IF-002
+    priority: P0
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "workflowCreate（坏卡 JSON）"
+        input: { cardJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_003
+    testpoint_ref: TP-IF-003
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "缺参实测留痕"
+    steps:
+      - order: 1
+        action: "workflowCreate（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_004
+    testpoint_ref: TP-IF-004
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, destroy]
+    preconditions: ["fixture_workflow: wf 句柄已建"]
+    steps:
+      - order: 1
+        action: "调用 workflowDestroy"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_005
+    testpoint_ref: TP-IF-005
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, destroy]
+    preconditions: ["fixture_workflow 已销毁（IF_004）"]
+    note: "幂等实测留痕"
+    steps:
+      - order: 1
+        action: "workflowDestroy 二次"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_006
+    testpoint_ref: TP-IF-006
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "调用 workflowGetCard"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "卡片可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_007
+    testpoint_ref: TP-IF-007
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "workflowGetCard（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120700 }
+      external:
+        - id: EXT-1
+          desc: "120700"
+          observable: "parsed.code == 120700"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_008
+    testpoint_ref: TP-IF-008
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, streaming]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "调用 workflowIsStreaming（未执行）"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_009
+    testpoint_ref: TP-IF-009
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, workflow, streaming]
+    preconditions: ["fixture_workflow_graph: 宿主节点图已构图", "fixture_workflow 已构图"]
+    steps:
+      - order: 1
+        action: "workflowInvokeAsync 启动执行"
+        input: { handle: "${fixture_workflow}", inputsJson: '{"input":"x"}', onDone: "<回调>" }
+      - order: 2
+        action: "执行窗口内 workflowIsStreaming"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "执行中标记 1"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_010
+    testpoint_ref: TP-IF-010
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, boundary]
+    preconditions: ["fixture_workflow"]
+    note: "未设终止组件实测留痕"
+    steps:
+      - order: 1
+        action: "调用 workflowGetEndCompId（未设）"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_011
+    testpoint_ref: TP-IF-011
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow]
+    preconditions: ["fixture_workflow", "SetEndComp 已调（IF_018）"]
+    steps:
+      - order: 1
+        action: "workflowSetEndComp"
+        input: { handle: "${fixture_workflow}", compId: "end-1" }
+      - order: 2
+        action: "workflowGetEndCompId 读回"
+        input: { handle: "${fixture_workflow}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "id 匹配"
+          observable: "ret2 == 'end-1'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_012
+    testpoint_ref: TP-IF-012
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, graph]
+    preconditions: ["fixture_workflow"]
+    note: "Q-01：comp 定义形状占位（AddWorkflowCompArgs serde），真机核定后回填"
+    steps:
+      - order: 1
+        action: "调用 workflowSetStartComp"
+        input: { handle: "${fixture_workflow}", compId: "start-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_013
+    testpoint_ref: TP-IF-013
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "workflowSetStartComp（坏形状）"
+        input: { handle: "${fixture_workflow}", compId: "", "<其余参数占位>" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_014
+    testpoint_ref: TP-IF-014
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "workflowSetStartComp（未登记 handle）"
+        input: { handle: 999999, compId: "start-1" }
+    expected:
+      return_error: { kind: structured, code: 120700 }
+      external:
+        - id: EXT-1
+          desc: "120700"
+          observable: "parsed.code == 120700"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_015
+    testpoint_ref: TP-IF-015
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, graph]
+    preconditions: ["fixture_workflow"]
+    note: "Q-01：comp 定义形状占位"
+    steps:
+      - order: 1
+        action: "调用 workflowAddComponent（宿主 node body）"
+        input: { handle: "${fixture_workflow}", "<comp 定义占位>", nodeBody: "<(inputsJson)=>string 回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_016
+    testpoint_ref: TP-IF-016
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "workflowAddComponent（坏形状）"
+        input: { handle: "${fixture_workflow}", "<坏 comp 定义占位>" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_017
+    testpoint_ref: TP-IF-017
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "workflowAddComponent（未登记 handle）"
+        input: { handle: 999999, "<comp 定义占位>" }
+    expected:
+      return_error: { kind: structured, code: 120700 }
+      external:
+        - id: EXT-1
+          desc: "120700"
+          observable: "parsed.code == 120700"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_018
+    testpoint_ref: TP-IF-018
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, graph]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "调用 workflowSetEndComp"
+        input: { handle: "${fixture_workflow}", compId: "end-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_019
+    testpoint_ref: TP-IF-019
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "workflowSetEndComp（坏形状）"
+        input: { handle: "${fixture_workflow}", compId: "" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_020
+    testpoint_ref: TP-IF-020
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, graph]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "调用 workflowAddConnection"
+        input: { handle: "${fixture_workflow}", sourceJson: '{"compId":"start-1"}', targetCompId: "end-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_021
+    testpoint_ref: TP-IF-021
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "workflowAddConnection（坏 sourceJson）"
+        input: { handle: "${fixture_workflow}", sourceJson: "bad", targetCompId: "end-1" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_022
+    testpoint_ref: TP-IF-022
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, graph]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "调用 workflowAddStreamConnection"
+        input: { handle: "${fixture_workflow}", sourceCompId: "start-1", targetCompId: "end-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_023
+    testpoint_ref: TP-IF-023
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow"]
+    steps:
+      - order: 1
+        action: "workflowAddStreamConnection（坏 compId）"
+        input: { handle: "${fixture_workflow}", sourceCompId: "", targetCompId: "end-1" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_024
+    testpoint_ref: TP-IF-024
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, graph]
+    preconditions: ["fixture_workflow"]
+    note: "Q-01：router/targets 形状占位"
+    steps:
+      - order: 1
+        action: "调用 workflowAddConditionalConnection（router 回调）"
+        input: { handle: "${fixture_workflow}", sourceJson: '{"compId":"start-1"}', router: "<(sourceOutputJson)=>string 回调>", targets: "<targets 占位>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_025
+    testpoint_ref: TP-IF-025
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow"]
+    note: "120701/120702 实测留痕"
+    steps:
+      - order: 1
+        action: "workflowAddConditionalConnection（坏形状）"
+        input: { handle: "${fixture_workflow}", sourceJson: "bad", router: "<回调>", targets: "<targets>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_026
+    testpoint_ref: TP-IF-026
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, draw]
+    preconditions: ["fixture_workflow_graph: 已构图"]
+    steps:
+      - order: 1
+        action: "调用 workflowDraw（缺省态）"
+        input: { handle: "${fixture_workflow}", title: "测试流渲染" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "图 JSON 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_027
+    testpoint_ref: TP-IF-027
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, draw]
+    preconditions: ["fixture_workflow_graph"]
+    note: "Q-02 三态之一：对象态"
+    steps:
+      - order: 1
+        action: "workflowDraw（expandSubgraph 对象态）"
+        input: { handle: "${fixture_workflow}", title: "t", expandSubgraphJson: '{"expand":true}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_028
+    testpoint_ref: TP-IF-028
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, draw]
+    preconditions: ["fixture_workflow_graph"]
+    note: "Q-02 三态之一：数组态"
+    steps:
+      - order: 1
+        action: "workflowDraw（expandSubgraph 数组态）"
+        input: { handle: "${fixture_workflow}", title: "t", expandSubgraphJson: '[]' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_029
+    testpoint_ref: TP-IF-029
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_workflow_graph"]
+    steps:
+      - order: 1
+        action: "workflowDraw（坏 expandSubgraph）"
+        input: { handle: "${fixture_workflow}", title: "t", expandSubgraphJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120701 }
+      external:
+        - id: EXT-1
+          desc: "120701"
+          observable: "parsed.code == 120701"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_030
+    testpoint_ref: TP-IF-030
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, exec]
+    preconditions: ["fixture_workflow_graph"]
+    steps:
+      - order: 1
+        action: "调用 workflowInvokeAsync"
+        input: { handle: "${fixture_workflow}", inputsJson: '{"input":"x"}', onDone: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "started 立即返回"
+          observable: "parsed.result_type == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_031
+    testpoint_ref: TP-IF-031
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, workflow, exec]
+    preconditions: ["fixture_workflow_graph: echo 节点图"]
+    steps:
+      - order: 1
+        action: "workflowInvokeAsync 等待 onDone"
+        input: { handle: "${fixture_workflow}", inputsJson: '{"input":"x"}', onDone: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "onDone 收 WorkflowOutput（含 state）"
+          observable: "donePayload 含 state 字段且非 error"
+          assert_fn: assert_done_output
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_032
+    testpoint_ref: TP-IF-032
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, workflow, exec, fault]
+    preconditions: ["fixture_error_node: 节点体抛错图（Q-08 fixture）"]
+    note: "Q-08：失败 onDone=A 类错误字典 result_type:error"
+    steps:
+      - order: 1
+        action: "错误注入后 workflowInvokeAsync"
+        input: { handle: "<error 图 handle>", inputsJson: '{"input":"x"}', onDone: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "onDone payload 含 result_type=='error'"
+          observable: "donePayload.result_type == 'error'"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_033
+    testpoint_ref: TP-IF-033
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    steps:
+      - order: 1
+        action: "workflowInvokeAsync（未登记 handle）"
+        input: { handle: 999999, inputsJson: "{}", onDone: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120700 }
+      external:
+        - id: EXT-1
+          desc: "120700"
+          observable: "parsed.code == 120700"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_034
+    testpoint_ref: TP-IF-034
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, stream]
+    preconditions: ["fixture_workflow_graph"]
+    steps:
+      - order: 1
+        action: "调用 workflowStream"
+        input: { handle: "${fixture_workflow}", inputsJson: '{"input":"x"}', onChunk: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "started 立即返回"
+          observable: "parsed.result_type == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_035
+    testpoint_ref: TP-IF-035
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, workflow, stream]
+    preconditions: ["fixture_workflow_graph: echo 节点图"]
+    steps:
+      - order: 1
+        action: "workflowStream 收满帧"
+        input: { handle: "${fixture_workflow}", inputsJson: '{"input":"x"}', onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "末帧 stream_end"
+          observable: "last.type == 'stream_end'"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_036
+    testpoint_ref: TP-IF-036
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, workflow, stream, fault]
+    preconditions: ["fixture_error_node"]
+    note: "Q-08：引擎报错先补 stream_error 帧"
+    steps:
+      - order: 1
+        action: "错误注入后 workflowStream 收帧"
+        input: { handle: "<error 图 handle>", inputsJson: '{"input":"x"}', onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "frames 含 type=='stream_error'"
+          observable: "frames 含 stream_error && 末帧 stream_end"
+          assert_fn: assert_stream_error
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_037
+    testpoint_ref: TP-IF-037
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, workflow, error-code]
+    preconditions: ["fixture_arkts_shell"]
+    note: "实测留痕"
+    steps:
+      - order: 1
+        action: "workflowStream（未登记 handle）"
+        input: { handle: 999999, inputsJson: "{}", onChunk: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  # ============== 域二 multiAgent (TP-IF-038~090，全局前置 runnerStart Q-04) ==============
+  - tc_id: TC_IF_NAPI_ORCH_IF_038
+    testpoint_ref: TP-IF-038
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, create]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    note: "Q-03：react kind config 形状占位"
+    steps:
+      - order: 1
+        action: "调用 multiAgentCreate（react kind）"
+        input: { configJson: '{"kind":"handoff","<字段占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0"
+          observable: "ret > 0"
+          assert_fn: assert_gt
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_039
+    testpoint_ref: TP-IF-039
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, create]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    note: "Q-03：supervisor kind 形状占位"
+    steps:
+      - order: 1
+        action: "multiAgentCreate（supervisor kind）"
+        input: { configJson: '{"kind":"hierarchical_tools","<字段占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_040
+    testpoint_ref: TP-IF-040
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, create]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    note: "Q-03：msgbus kind 形状占位"
+    steps:
+      - order: 1
+        action: "multiAgentCreate（hierarchical_msgbus kind）"
+        input: { configJson: '{"kind":"hierarchical_msgbus","<字段占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "句柄 >0（按实测记录）"
+          observable: "record(ret)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_041
+    testpoint_ref: TP-IF-041
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "multiAgentCreate（坏 config）"
+        input: { configJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120601/120603（按实测记录）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_042
+    testpoint_ref: TP-IF-042
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    note: "缺参实测留痕"
+    steps:
+      - order: 1
+        action: "multiAgentCreate（缺参）"
+        input: {}
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_043
+    testpoint_ref: TP-IF-043
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, destroy]
+    preconditions: ["fixture_team: 团队句柄已建"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentDestroy"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "undefined"
+          observable: "ret === undefined"
+          assert_fn: assert_undefined
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_044
+    testpoint_ref: TP-IF-044
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, destroy]
+    preconditions: ["fixture_team 已销毁（IF_043）"]
+    note: "幂等实测留痕"
+    steps:
+      - order: 1
+        action: "multiAgentDestroy 二次"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(ret2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_045
+    testpoint_ref: TP-IF-045
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent]
+    preconditions: ["fixture_team"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentGetCard"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "TeamCard 可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_046
+    testpoint_ref: TP-IF-046
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "multiAgentGetCard（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120600 }
+      external:
+        - id: EXT-1
+          desc: "120600"
+          observable: "parsed.code == 120600"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_047
+    testpoint_ref: TP-IF-047
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, configure]
+    preconditions: ["fixture_team"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentConfigure"
+        input: { handle: "${fixture_team}", configJson: '{"<合法配置占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_048
+    testpoint_ref: TP-IF-048
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_team"]
+    steps:
+      - order: 1
+        action: "multiAgentConfigure（坏 config）"
+        input: { handle: "${fixture_team}", configJson: "bad" }
+    expected:
+      return_error: { kind: structured, code: 120601 }
+      external:
+        - id: EXT-1
+          desc: "120601"
+          observable: "parsed.code == 120601"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_049
+    testpoint_ref: TP-IF-049
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, busy]
+    preconditions: ["fixture_team_stub: 团队已配置（stub 模型成员）", "fixture_runner_started"]
+    note: "CONST-006：运行中变更窗口时序敏感——若窗口未命中按实测记录"
+    steps:
+      - order: 1
+        action: "multiAgentInvokeAsync 启动执行"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', onDone: "<回调>" }
+      - order: 2
+        action: "执行窗口内 multiAgentConfigure"
+        input: { handle: "${fixture_team_stub}", configJson: '{"<合法配置占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120602 BUSY（窗口命中）或按实测"
+          observable: "record(parsed2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_050
+    testpoint_ref: TP-IF-050
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, lifecycle]
+    preconditions: ["fixture_team"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentStart"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_051
+    testpoint_ref: TP-IF-051
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "multiAgentStart（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120600 }
+      external:
+        - id: EXT-1
+          desc: "120600"
+          observable: "parsed.code == 120600"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_052
+    testpoint_ref: TP-IF-052
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, lifecycle]
+    preconditions: ["fixture_team_started"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentStop"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_053
+    testpoint_ref: TP-IF-053
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, lifecycle, boundary]
+    preconditions: ["fixture_team: 未启动"]
+    note: "未启动 stop 实测留痕"
+    steps:
+      - order: 1
+        action: "multiAgentStop（未启动）"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_054
+    testpoint_ref: TP-IF-054
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, lifecycle]
+    preconditions: ["fixture_team_started"]
+    steps:
+      - order: 1
+        action: "multiAgentStart"
+        input: { handle: "${fixture_team}" }
+      - order: 2
+        action: "multiAgentIsRunning"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret2 == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_055
+    testpoint_ref: TP-IF-055
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, lifecycle]
+    preconditions: ["fixture_team_started 后 stop"]
+    steps:
+      - order: 1
+        action: "multiAgentStop"
+        input: { handle: "${fixture_team}" }
+      - order: 2
+        action: "multiAgentIsRunning"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret2 == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_056
+    testpoint_ref: TP-IF-056
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "multiAgentIsRunning（未登记 handle）"
+        input: { handle: 999999 }
+    expected:
+      return_error: { kind: structured, code: 120600 }
+      external:
+        - id: EXT-1
+          desc: "120600"
+          observable: "parsed.code == 120600"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_057
+    testpoint_ref: TP-IF-057
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started（Q-04 全局前置）", "fixture_team"]
+    note: "Q-04：AddAgent 前须 runnerStart（历史审计）"
+    steps:
+      - order: 1
+        action: "调用 multiAgentAddAgent（react provider）"
+        input: { handle: "${fixture_team}", providerJson: '{"kind":"react","card":{"id":"ma-1","name":"成员1"},"<config 占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_058
+    testpoint_ref: TP-IF-058
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_runner_started", "fixture_team"]
+    note: "Q-03：supervisor provider 形状占位"
+    steps:
+      - order: 1
+        action: "multiAgentAddAgent（supervisor provider）"
+        input: { handle: "${fixture_team}", providerJson: '{"kind":"supervisor","<字段占位>"}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_059
+    testpoint_ref: TP-IF-059
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_runner_started", "fixture_team"]
+    steps:
+      - order: 1
+        action: "multiAgentAddAgent（坏 provider）"
+        input: { handle: "${fixture_team}", providerJson: "bad" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120601/120603（按实测记录）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_060
+    testpoint_ref: TP-IF-060
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, audit]
+    preconditions: ["fixture_runner_stopped: 未 runnerStart 进程态", "fixture_team"]
+    note: "Q-04 审计留痕：未 runnerStart 时 AddAgent 行为"
+    steps:
+      - order: 1
+        action: "multiAgentAddAgent（未 runnerStart）"
+        input: { handle: "${fixture_team}", providerJson: '{"kind":"react","card":{"id":"ma-x","name":"x"}}' }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录（缺陷/正常）"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_061
+    testpoint_ref: TP-IF-061
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["ma-1 已添加（IF_057）"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentRemoveAgent"
+        input: { handle: "${fixture_team}", agentId: "ma-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_062
+    testpoint_ref: TP-IF-062
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, busy]
+    preconditions: ["fixture_team_stub", "成员已添加"]
+    note: "CONST-006：运行中移除窗口时序敏感"
+    steps:
+      - order: 1
+        action: "multiAgentInvokeAsync 启动执行"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', onDone: "<回调>" }
+      - order: 2
+        action: "执行窗口内 multiAgentRemoveAgent"
+        input: { handle: "${fixture_team_stub}", agentId: "<成员 id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "120602 BUSY（窗口命中）或按实测"
+          observable: "record(parsed2)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_063
+    testpoint_ref: TP-IF-063
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    note: "未登记 agentId 实测留痕"
+    preconditions: ["fixture_team"]
+    steps:
+      - order: 1
+        action: "multiAgentRemoveAgent（未登记 agentId）"
+        input: { handle: "${fixture_team}", agentId: "no-such-agent" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_064
+    testpoint_ref: TP-IF-064
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_team: 无成员"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentListAgents（空）"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空列表"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_065
+    testpoint_ref: TP-IF-065
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_team", "ma-1/ma-2 已添加"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentListAgents"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "2 项"
+          observable: "ret.length == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_066
+    testpoint_ref: TP-IF-066
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_team: 无成员"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentGetAgentCount（零）"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_067
+    testpoint_ref: TP-IF-067
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_team", "ma-1/ma-2 已添加"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentGetAgentCount"
+        input: { handle: "${fixture_team}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "2"
+          observable: "ret == 2"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_068
+    testpoint_ref: TP-IF-068
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    preconditions: ["fixture_team", "ma-1 已添加"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentGetAgentCard"
+        input: { handle: "${fixture_team}", agentId: "ma-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "成员卡可解析"
+          observable: "JSON.parse(ret) 为对象"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_069
+    testpoint_ref: TP-IF-069
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, member]
+    note: "未登记 agentId 实测留痕"
+    preconditions: ["fixture_team"]
+    steps:
+      - order: 1
+        action: "multiAgentGetAgentCard（未登记 agentId）"
+        input: { handle: "${fixture_team}", agentId: "no-such-agent" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_070
+    testpoint_ref: TP-IF-070
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, exec]
+    preconditions: ["fixture_team_stub: 团队已配置成员（stub 模型）", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentInvokeAsync"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', onDone: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "started 立即返回"
+          observable: "parsed.result_type == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_071
+    testpoint_ref: TP-IF-071
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, exec]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentInvokeAsync 等 onDone"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', onDone: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "onDone 收结果（形状实测留痕）"
+          observable: "record(donePayload)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_072
+    testpoint_ref: TP-IF-072
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentInvokeAsync（坏 message）"
+        input: { handle: "${fixture_team_stub}", messageJson: "bad", onDone: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120601 }
+      external:
+        - id: EXT-1
+          desc: "120601"
+          observable: "parsed.code == 120601"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_073
+    testpoint_ref: TP-IF-073
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_arkts_shell", "fixture_runner_started"]
+    steps:
+      - order: 1
+        action: "multiAgentInvokeAsync（未登记 handle）"
+        input: { handle: 999999, messageJson: "{}", onDone: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120600 }
+      external:
+        - id: EXT-1
+          desc: "120600"
+          observable: "parsed.code == 120600"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_074
+    testpoint_ref: TP-IF-074
+    priority: P0
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, stream]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentStream"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', onChunk: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "started 立即返回"
+          observable: "parsed.result_type == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_075
+    testpoint_ref: TP-IF-075
+    priority: P0
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, stream]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentStream 收满帧"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', onChunk: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "末帧 stream_end"
+          observable: "last.type == 'stream_end'"
+          assert_fn: assert_stream_frames
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_076
+    testpoint_ref: TP-IF-076
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentStream（坏 message）"
+        input: { handle: "${fixture_team_stub}", messageJson: "bad", onChunk: "<回调>" }
+    expected:
+      return_error: { kind: structured, code: 120601 }
+      external:
+        - id: EXT-1
+          desc: "120601"
+          observable: "parsed.code == 120601"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_077
+    testpoint_ref: TP-IF-077
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, send]
+    preconditions: ["fixture_team_stub", "成员已登记"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentSendAsync（点对点）"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', recipient: "<成员 id>", sender: "<发送者>", onDone: "<回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "started 立即返回"
+          observable: "parsed.result_type == 'started'"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_078
+    testpoint_ref: TP-IF-078
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, send, boundary]
+    preconditions: ["fixture_team_stub", "成员已登记"]
+    note: "Q-06：超短 timeout 行为实测留痕"
+    steps:
+      - order: 1
+        action: "multiAgentSendAsync（timeoutSecs=1）"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', recipient: "<成员 id>", sender: "<发送者>", timeoutSecs: 1, onDone: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(donePayload)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_079
+    testpoint_ref: TP-IF-079
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 30000
+    tags: [napi, multi-agent, send]
+    note: "未登记 recipient 实测留痕"
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentSendAsync（未登记 recipient）"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', recipient: "no-such-agent", sender: "s", onDone: "<收集回调>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(donePayload)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_080
+    testpoint_ref: TP-IF-080
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, publish]
+    preconditions: ["fixture_team_stub", "成员已登记"]
+    note: "Q-07：publish 返回形状实测留痕"
+    steps:
+      - order: 1
+        action: "调用 multiAgentPublish"
+        input: { handle: "${fixture_team_stub}", messageJson: '{"<消息占位>"}', topicId: "topic-1", sender: "<发送者>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_081
+    testpoint_ref: TP-IF-081
+    priority: P1
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, error-code]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentPublish（坏 message）"
+        input: { handle: "${fixture_team_stub}", messageJson: "bad", topicId: "topic-1", sender: "s" }
+    expected:
+      return_error: { kind: structured, code: 120601 }
+      external:
+        - id: EXT-1
+          desc: "120601"
+          observable: "parsed.code == 120601"
+          assert_fn: assert_error_json
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_082
+    testpoint_ref: TP-IF-082
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["fixture_team_stub", "成员已登记"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentSubscribe"
+        input: { handle: "${fixture_team_stub}", agentId: "<成员 id>", topic: "topic-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_083
+    testpoint_ref: TP-IF-083
+    priority: P2
+    case_type: K
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    note: "空 agentId 实测留痕"
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentSubscribe（空 agentId）"
+        input: { handle: "${fixture_team_stub}", agentId: "", topic: "topic-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_084
+    testpoint_ref: TP-IF-084
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["订阅已建立（IF_082）"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentUnsubscribe"
+        input: { handle: "${fixture_team_stub}", agentId: "<成员 id>", topic: "topic-1" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "确认非错误信封"
+          observable: "!(parsed && parsed.result_type == 'error')"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_085
+    testpoint_ref: TP-IF-085
+    priority: P2
+    case_type: B
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    note: "未订阅退订实测留痕"
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentUnsubscribe（未订阅对）"
+        input: { handle: "${fixture_team_stub}", agentId: "<成员 id>", topic: "topic-never" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "按实测记录"
+          observable: "record(parsed)"
+          assert_fn: assert_record
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_086
+    testpoint_ref: TP-IF-086
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["订阅已建立（IF_082）"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentListSubscriptions（指定 agentId）"
+        input: { handle: "${fixture_team_stub}", agentId: "<成员 id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "列表含订阅对"
+          observable: "JSON.stringify(ret).includes('topic-1')"
+          assert_fn: assert_contains
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_087
+    testpoint_ref: TP-IF-087
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["fixture_team_stub: 无订阅"]
+    steps:
+      - order: 1
+        action: "multiAgentListSubscriptions（空）"
+        input: { handle: "${fixture_team_stub}", agentId: "<成员 id>" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "空列表"
+          observable: "ret.length == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_088
+    testpoint_ref: TP-IF-088
+    priority: P2
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["fixture_team_stub"]
+    steps:
+      - order: 1
+        action: "multiAgentListSubscriptions（agentId 缺省全量）"
+        input: { handle: "${fixture_team_stub}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "全量可解析"
+          observable: "JSON.parse(ret) 为数组"
+          assert_fn: assert_ok
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_089
+    testpoint_ref: TP-IF-089
+    priority: P1
+    case_type: N
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["fixture_team_stub: 无订阅"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentGetSubscriptionCount（零）"
+        input: { handle: "${fixture_team_stub}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "0"
+          observable: "ret == 0"
+          assert_fn: assert_eq
+      side_effects: []
+
+  - tc_id: TC_IF_NAPI_ORCH_IF_090
+    testpoint_ref: TP-IF-090
+    priority: P1
+    case_type: F
+    automation: { enabled: true, status: pending, layer_impl: native }
+    timeout_ms: 3000
+    tags: [napi, multi-agent, subscribe]
+    preconditions: ["订阅已建立（IF_082）"]
+    steps:
+      - order: 1
+        action: "调用 multiAgentGetSubscriptionCount"
+        input: { handle: "${fixture_team_stub}" }
+    expected:
+      external:
+        - id: EXT-1
+          desc: "1"
+          observable: "ret == 1"
+          assert_fn: assert_eq
+      side_effects: []
+
+# ===================================================================
+# R3 质检记录（由 testcase_review 填充，禁止人工编辑）
+# ===================================================================
+review_record:
+  review_id: ""
+  reviewed_at: ""
+  reviewed_by: ""
+  template_version: "1.5.2"
+  result: ""
+  summary: {}
+  rules_check: {}
+  closure_remarks: ""
