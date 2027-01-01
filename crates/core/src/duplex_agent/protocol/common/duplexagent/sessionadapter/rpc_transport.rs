@@ -78,6 +78,20 @@ impl RpcRequest {
     }
 }
 
+/// 协议失败类别。仅明确的传输 I/O 中断允许对已绑定的 A2A 任务补查。
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RpcFailureKind {
+    TransportIo,
+    PeerRejection,
+    Timeout,
+    Cancelled,
+    Interrupted,
+    ProtocolError,
+    Unknown,
+    DeliveryFailed,
+}
+
 /// 可供重试决策使用的传输证据。公开负载仅包含状态、错误码及对端消息。
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("{message}")]
@@ -88,6 +102,8 @@ pub struct RpcFailure {
     pub payload: Option<Value>,
     pub http_status: u16,
     pub peer_responded: bool,
+    /// 不从错误文案或重试标志推断是否断流。
+    pub kind: RpcFailureKind,
 }
 impl RpcFailure {
     /// 根据发送进度和幂等性线索构造错误。
@@ -99,17 +115,42 @@ impl RpcFailure {
             payload: None,
             http_status: 0,
             peer_responded: false,
+            kind: RpcFailureKind::Unknown,
         }
     }
+    /// 为本地失败构造不含异常详情的公开错误。未知异常、取消、协议和交付错误均不可重试。
+    pub fn classified(kind: RpcFailureKind, evidence: SendEvidence) -> Self {
+        let reason = match kind {
+            RpcFailureKind::TransportIo => "TRANSPORT_IO",
+            RpcFailureKind::Timeout => "Request timed out",
+            RpcFailureKind::Interrupted => "TRANSPORT_INTERRUPTED",
+            RpcFailureKind::Cancelled => "TRANSPORT_CANCELLED",
+            RpcFailureKind::ProtocolError => "PROTOCOL_ERROR",
+            RpcFailureKind::DeliveryFailed => "DELIVERY_FAILED",
+            RpcFailureKind::PeerRejection => "PEER_REJECTION",
+            RpcFailureKind::Unknown => "UNKNOWN",
+        };
+        Self {
+            kind,
+            payload: Some(json!({"error":reason})),
+            peer_responded: kind == RpcFailureKind::PeerRejection,
+            ..Self::new(
+                reason,
+                evidence,
+                matches!(kind, RpcFailureKind::Timeout | RpcFailureKind::TransportIo),
+            )
+        }
+    }
+
     /// 请求预算耗尽。不能从超时推断远端没有执行。
     pub fn timeout(evidence: SendEvidence) -> Self {
-        Self {
-            payload: Some(json!({"error":"Request timed out"})),
-            ..Self::new("timeout", evidence, true)
-        }
+        Self::classified(RpcFailureKind::Timeout, evidence)
     }
     pub(crate) fn invalid(message: impl Into<String>) -> Self {
-        Self::new(message, SendEvidence::Unknown, false)
+        Self {
+            message: message.into(),
+            ..Self::classified(RpcFailureKind::ProtocolError, SendEvidence::Unknown)
+        }
     }
     pub(crate) fn invalid_input(message: impl Into<String>) -> Self {
         Self::new(message, SendEvidence::NotSent, false)
@@ -128,10 +169,9 @@ impl RpcFailure {
 /// 未收到 HTTP 响应或状态码不在 2xx 范围时返回失败证据。
 pub fn check_status(status: u16) -> RpcResult<()> {
     if status == 0 {
-        return Err(RpcFailure::new(
-            "no HTTP response",
+        return Err(RpcFailure::classified(
+            RpcFailureKind::TransportIo,
             SendEvidence::Unknown,
-            true,
         ));
     }
     if (200..300).contains(&status) {
@@ -141,6 +181,7 @@ pub fn check_status(status: u16) -> RpcResult<()> {
     Err(RpcFailure {
         payload: Some(json!({"httpStatus":status})),
         http_status: status,
+        kind: RpcFailureKind::PeerRejection,
         peer_responded: true,
         ..RpcFailure::new(
             format!("HTTP {status}"),
@@ -163,7 +204,10 @@ pub(super) fn decode_frame(wire: &[u8], frames: &mut RpcFrames<'_>) -> RpcResult
     if !envelope.is_object() {
         return Err(RpcFailure::invalid("expected JSON-RPC object"));
     }
-    if let Some(error) = envelope.get("error") {
+    if let Some(error) = envelope.get("error").filter(|value| !value.is_null()) {
+        if !error.is_object() {
+            return Err(RpcFailure::invalid("invalid JSON-RPC error"));
+        }
         let code = error["code"].as_i64().unwrap_or_default();
         let denied = matches!(code, -32602..=-32600);
         let mut payload = json!({"code":code});
@@ -172,6 +216,7 @@ pub(super) fn decode_frame(wire: &[u8], frames: &mut RpcFrames<'_>) -> RpcResult
         }
         return Err(RpcFailure {
             payload: Some(payload),
+            kind: RpcFailureKind::PeerRejection,
             peer_responded: true,
             ..RpcFailure::new(
                 format!("RPC {code}"),
@@ -349,7 +394,7 @@ fn transport_failure(error: reqwest::Error) -> RpcFailure {
     if error.is_timeout() {
         RpcFailure::timeout(evidence)
     } else {
-        RpcFailure::new("HTTP exchange failed", evidence, true)
+        RpcFailure::classified(RpcFailureKind::TransportIo, evidence)
     }
 }
 

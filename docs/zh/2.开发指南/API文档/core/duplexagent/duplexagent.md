@@ -199,6 +199,10 @@ let stopped = agent.stop_sessions("DRAIN").await;
 
 两种调用适配器的 `with_rpc_observer` 均可订阅请求、发送与接收阶段，回调只接收关联信息，不应阻塞。MCP 的 `pending`、`queued`、`processing`、`submitted` 表示任务仍未结束，单独出现时不触发可播报的工作进度。
 
+### 协议兼容性
+
+- `RpcFailure` 新增 `kind: RpcFailureKind`，结构体字面量需补此字段。`RpcFailure::new` 默认使用 `Unknown`，已知的本地错误可用 `RpcFailure::classified`。A2A 已绑定任务在流正常提前结束或明确的 `TransportIo` 中断后可向原端点单次回查。超时、取消、协议错误、交付失败和对端拒绝不触发回查。
+
 ## 单次音频输入
 
 宿主将一段 PCM16 写入 `AudioSegmentStore`，以唯一的 `utterance_id` 关联 `transcript`。调用 `VoiceAgentTurnExecutor::new(agent, fc, segments, max_tool_rounds)` 后可通过 `DuplexTurnExecutor::run_turn` 提交并等待正式轮完成。

@@ -131,4 +131,65 @@ class SessionAdapterTest {
         rpc.clear();
         assertTrue(rpc.parse(query, headers).control().toCompletableFuture().get().contains("task not found"));
     }
+
+    @Test void cancellingBeforeDispatchDoesNotSendOrRetry() throws Exception {
+        var queue = new LinkedBlockingQueue<Runnable>();
+        var requests = new CopyOnWriteArrayList<String>();
+        var results = new CopyOnWriteArrayList<RemoteResult>();
+        RpcTransport peer = (req, data, sent) -> {
+            requests.add(req.method());
+            throw new IllegalStateException("unexpected request");
+        };
+        var remote = new RemoteAgent(peer, queue::add, ignored -> {});
+        var scope = new Scope("tenant", "host", "device", "queued");
+        var message = new RemoteMessage("car", URI.create("http://localhost"), "查询");
+        var stream = remote.stream(new RemoteCall(scope, "car", "queued", Duration.ofSeconds(5)),
+                message, results::add);
+        stream.cancel("explicit");
+        queue.remove().run();
+        stream.stopped().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertTrue(requests.isEmpty());
+        assertEquals(1, results.size());
+        var fact = results.get(0).report();
+        assertEquals(ReportKind.CANCELLED, fact.kind());
+        assertEquals(SendEvidence.NOT_SENT, fact.evidence());
+        assertFalse(fact.retryable());
+        remote.release(scope);
+    }
+
+    @Test void readBackRequiresWireIoAndNeverRetriesDelivery() throws Exception {
+        for (var receiverFails : List.of(true, false)) {
+            var methods = new CopyOnWriteArrayList<String>();
+            var results = new CopyOnWriteArrayList<RemoteResult>();
+            var error = new CompletionException(new java.io.IOException("private"));
+            RpcTransport wire = (request, data, sent) -> {
+                methods.add(request.method());
+                sent.run();
+                String state = "GetTask".equals(request.method()) ? "COMPLETED" : "WORKING";
+                data.accept("{\"id\":\"t\",\"status\":{\"state\":\"" + state
+                        + "\",\"message\":{\"parts\":[{\"text\":\"event\"}]}}}");
+                if (!receiverFails && "WORKING".equals(state)) throw error;
+                return Optional.empty();
+            };
+            var client = new RemoteAgent(wire, Runnable::run, ignored -> {});
+            var call = new RemoteCall(new Scope("t","a","d","s"), "car", "k", Duration.ofSeconds(5));
+            var route = new RemoteMessage("car", URI.create("http://localhost"), "query");
+            client.stream(call, route, result -> {
+                results.add(result);
+                if (receiverFails && result.kind() == ReportKind.WORKING) throw error;
+            }).stopped().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(2, results.size());
+            assertEquals(ReportKind.WORKING, results.get(0).kind());
+            if (receiverFails) {
+                assertEquals(List.of("SendStreamingMessage"), methods);
+                assertEquals(ReportKind.ATTEMPT_FAILED, results.get(1).kind());
+                assertEquals("{\"error\":\"DELIVERY_FAILED\"}", results.get(1).report().payloadJson());
+                assertEquals(SendEvidence.SENT, results.get(1).report().evidence());
+            } else {
+                assertEquals(List.of("SendStreamingMessage", "GetTask"), methods);
+                assertEquals(ReportKind.COMPLETED, results.get(1).kind());
+            }
+            client.release(call.scope());
+        }
+    }
 }

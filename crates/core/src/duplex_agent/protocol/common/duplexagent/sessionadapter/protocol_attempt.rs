@@ -26,6 +26,7 @@ struct State {
     terminal: bool,
     task_bound: bool,
     working: bool,
+    delivery_failed: bool,
     sequence: i64,
     cancelled: bool,
     finished: bool,
@@ -124,7 +125,7 @@ impl ProtocolAttempt {
                         true,
                     ),
                     Ok(Err(error)) => error,
-                    Err(_) => RpcFailure::new("protocol callback failed", evidence, true),
+                    Err(_) => RpcFailure::classified(super::RpcFailureKind::Unknown, evidence),
                 };
                 let payload = failure
                     .payload
@@ -306,7 +307,7 @@ impl ProtocolAttempt {
         );
         state.sequence += 1;
         let version = state.sequence;
-        let retryable = retry && !state.task_bound;
+        let retryable = retry && !state.task_bound && !state.cancelled;
         let delivery_id = format!(
             "{}/{}/{}",
             self.request.operation_key,
@@ -326,7 +327,10 @@ impl ProtocolAttempt {
             retryable,
         };
         drop(state);
-        self.channel.report(report);
+        let delivered = std::panic::catch_unwind(AssertUnwindSafe(|| self.channel.report(report)));
+        if !delivered.is_ok_and(|receipt| receipt.status != "DELIVERY_FAILED") {
+            self.lock().delivery_failed = true;
+        }
     }
 
     pub(super) async fn rpc(
@@ -405,7 +409,14 @@ impl ProtocolAttempt {
             if !frame.is_object() {
                 return Err(RpcFailure::invalid("invalid RPC result"));
             }
-            consume(frame)
+            let complete = consume(frame)?;
+            if business && self.lock().delivery_failed {
+                return Err(RpcFailure::classified(
+                    super::RpcFailureKind::DeliveryFailed,
+                    SendEvidence::Sent,
+                ));
+            }
+            Ok(complete)
         };
         let mut frames = RpcFrames::new(&mut sent, &mut accept);
         let exchange = self.transport.exchange(request, &mut frames);
@@ -418,6 +429,11 @@ impl ProtocolAttempt {
         };
         result.map_err(|mut error| {
             if !business {
+                // 查询或控制请求的拒绝不能作为原业务未执行的证据。
+                if error.kind == super::RpcFailureKind::PeerRejection {
+                    error.payload = None;
+                    error.http_status = 0;
+                }
                 error.evidence = if self.lock().sent {
                     SendEvidence::Unknown
                 } else {

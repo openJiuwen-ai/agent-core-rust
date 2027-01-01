@@ -199,6 +199,10 @@ Register `McpCallAdapter` or `A2aCallAdapter` as a `Tools` implementation in `Bi
 
 Both call adapters offer `with_rpc_observer` for request, send and receive events. These callbacks receive correlation fields and should return promptly. MCP task states `pending`, `queued`, `processing` and `submitted` are nonterminal. They do not produce spoken working progress on their own.
 
+### Protocol compatibility
+
+- `RpcFailure` adds `kind: RpcFailureKind`. Update struct literals accordingly. `RpcFailure::new` defaults to `Unknown`. Use `RpcFailure::classified` for known local failures. A bound A2A task allows one lookup at the original endpoint after early normal EOF or a typed `TransportIo` interruption. Timeouts, cancellation, protocol errors, delivery failures and peer rejections do not trigger lookup.
+
 ## Audio input
 
 Store PCM16 in an `AudioSegmentStore` and associate a unique `utterance_id` with its `transcript`. Use `VoiceAgentTurnExecutor::new(agent, fc, segments, max_tool_rounds)` and `DuplexTurnExecutor::run_turn` to submit and await the formal round.

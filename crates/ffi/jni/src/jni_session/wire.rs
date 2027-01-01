@@ -17,13 +17,13 @@ pub(super) fn invalid(message: impl ToString) -> RpcFailure {
     RpcFailure::new(message.to_string(), SendEvidence::NotSent, false)
 }
 
-fn response_error(message: impl ToString) -> RpcFailure {
-    RpcFailure::new(message.to_string(), SendEvidence::Unknown, true)
+fn response_error(_message: impl ToString) -> RpcFailure {
+    RpcFailure::classified(RpcFailureKind::Unknown, SendEvidence::Unknown)
 }
 
 fn failure(error: RpcFailure) -> Value {
     json!({"message":error.message, "evidence":error.evidence, "retryable":error.retryable,
-        "payloadJson":error.payload.map(|s| s.to_string()), "httpStatus":error.http_status, "peerResponded":error.peer_responded})
+        "payloadJson":error.payload.map(|s| s.to_string()), "httpStatus":error.http_status, "peerResponded":error.peer_responded,"kind":error.kind})
 }
 
 pub(super) fn parse_error(data: &Value) -> BridgeResult<RpcFailure> {
@@ -36,6 +36,7 @@ pub(super) fn parse_error(data: &Value) -> BridgeResult<RpcFailure> {
             .and_then(|s| serde_json::from_str(s).ok()),
         http_status: field(data, "httpStatus")?,
         peer_responded: field(data, "peerResponded")?,
+        kind: field::<Option<RpcFailureKind>>(data, "kind")?.unwrap_or(RpcFailureKind::Unknown),
     })
 }
 
@@ -133,7 +134,12 @@ impl RpcTransport for Custom {
                 biased;
                 Some(event) = incoming.recv() => match event {
                     FrameEvent::Sent => frames.sent(),
-                    FrameEvent::Result(reply) => { frames.accept(reply)?; },
+                    FrameEvent::Result(reply) => {
+                        if reply.is_null() {
+                            return Err(RpcFailure::classified(RpcFailureKind::ProtocolError, SendEvidence::Unknown));
+                        }
+                        frames.accept(reply)?;
+                    },
                 },
                 result = &mut wait => {
                     let response = result.map_err(response_error)?;
@@ -152,6 +158,9 @@ async fn execute(host: Host, request: Value) -> RpcResult<RpcHttpResponse> {
         .call("httpExecute", json!({"request":request}), None)
         .await
         .map_err(response_error)?;
+    if let Some(error) = response.get("error").filter(|v| !v.is_null()) {
+        return Err(parse_error(error).map_err(response_error)?);
+    }
     let status = response["status"]
         .as_u64()
         .and_then(|s| s.try_into().ok())

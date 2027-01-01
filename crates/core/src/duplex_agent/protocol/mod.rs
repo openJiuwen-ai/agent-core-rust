@@ -18,7 +18,8 @@ pub use rpc_callbacks::{RpcCallbacks, RpcCancel};
 pub use rpc_frames::RpcFrames;
 pub use rpc_http_response::RpcHttpResponse;
 pub use rpc_transport::{
-    check_status, HttpRpcTransport, RpcFailure, RpcKind, RpcRequest, RpcResult, RpcTransport,
+    check_status, HttpRpcTransport, RpcFailure, RpcFailureKind, RpcKind, RpcRequest, RpcResult,
+    RpcTransport,
 };
 
 #[cfg(feature = "tools-mcp")]

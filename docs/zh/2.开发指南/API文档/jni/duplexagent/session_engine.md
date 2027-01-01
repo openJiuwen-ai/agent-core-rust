@@ -54,6 +54,10 @@ var next = session.submit(u2);
 
 [SessionEngineTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionEngineTest.java) 展示了不连接外部服务的完整宿主装配和释放流程。[SessionAdapterTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionAdapterTest.java) 覆盖表达式、目录版本和委派查询。
 
+### A2A
+
+`RpcTransport.Failure` 按原因分类。对已绑定任务，只有响应流正常提前结束或传输 I/O 中断才允许向原端点回查一次。超时、取消、协议错误、对端拒绝及本地交付失败均不会重放原请求。
+
 ## 验证 SDK 和准备本地金标服务
 
 使用 WSL Ubuntu、Rust 1.86 或更新版本、JDK 21、Maven 3.9 和 Python 3。先准备好 Jiuwen-BBP 的离线 Maven 缓存，包括其 BOM 指定的部署 POM，以及运行金标所需的 Python 虚拟环境。以下命令假定两个仓库为同级目录。缓存位置可由 `--cache` 指定。

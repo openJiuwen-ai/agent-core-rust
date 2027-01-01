@@ -162,10 +162,8 @@ async fn malformed_artifact_without_identity_is_not_a_silent_success() {
         .await
         .unwrap();
     assert_eq!(result.kind(), AttemptFailed);
-    assert!(result
-        .report
-        .payload_json
-        .contains("missing A2A artifact id"));
+    assert_eq!(result.report.payload_json, r#"{"error":"PROTOCOL_ERROR"}"#);
+    assert!(!result.report.retryable);
     assert_eq!(wire.methods(), ["SendMessage"]);
 }
 

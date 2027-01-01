@@ -54,6 +54,10 @@ For a single delegated tool, when the `WORKING` report includes prepared text, R
 
 [SessionEngineTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionEngineTest.java) includes a complete offline host and teardown. [SessionAdapterTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionAdapterTest.java) exercises expressions, catalog versions and delegation queries.
 
+### A2A
+
+`RpcTransport.Failure` classifies errors by cause. For a bound task, only an early normal EOF or transport I/O interruption allows a single lookup at the original endpoint. Timeouts, cancellation, protocol errors, peer rejections and local delivery failures never replay the original request.
+
 ## Check the SDK and package local golden services
 
 Use WSL Ubuntu, Rust 1.86 or newer, JDK 21, Maven 3.9 and Python 3. Prepare the Jiuwen-BBP offline Maven cache including the deployment POM selected by its BOM. The golden runner also needs its Python virtual environment. These commands assume sibling checkouts. Pass `--cache` for a different Maven cache.

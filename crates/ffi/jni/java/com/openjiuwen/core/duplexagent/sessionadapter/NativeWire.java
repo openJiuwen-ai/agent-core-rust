@@ -13,7 +13,7 @@ import static java.util.concurrent.CompletableFuture.completedStage;
 /** Java HTTP 钩子和自定义 RPC 传输均可接入同一 Rust 协议层。 */
 final class NativeWire extends JniSession.Resource implements RpcTransport {
     record Error(String message, SendEvidence evidence, boolean retryable, String payloadJson,
-                 int httpStatus, boolean peerResponded) {}
+                 int httpStatus, boolean peerResponded, Failure.Kind kind) {}
     record Decoded(List<String> frames, Error error) {}
     record Response(String header, Error error) {}
 
@@ -41,8 +41,8 @@ final class NativeWire extends JniSession.Resource implements RpcTransport {
                         result -> JniSession.sync(ticket, "rpcResult", result, Void.class),
                         () -> JniSession.sync(ticket, "rpcSent", null, Void.class));
                 return completedStage(new Response(header.orElse(null), null));
-            } catch (Failure error) {
-                return completedStage(new Response(null, error.details()));
+            } catch (Exception error) {
+                return completedStage(new Response(null, Failure.local(error, SendEvidence.UNKNOWN).details()));
             }
         }, null);
     }
@@ -51,14 +51,24 @@ final class NativeWire extends JniSession.Resource implements RpcTransport {
                                   Function<R,RpcHttpResponse> execute, BiFunction<R,RpcCallbacks,Runnable> open) {
         return new NativeWire(kind, (ticket, op, data) -> {
             var request = adapt.apply(JniSession.read(data, "request", type));
-            if ("httpExecute".equals(op)) return completedStage(execute.apply(request));
+            if ("httpExecute".equals(op)) {
+                try {
+                    return completedStage(execute.apply(request));
+                } catch (RuntimeException error) {
+                    return completedStage(new Response(null, Failure.local(error, SendEvidence.UNKNOWN).details()));
+                }
+            }
             var callbacks = new RpcCallbacks(
                     chunk -> JniSession.sync(ticket, "httpData", chunk, Void.class),
-                    error -> JniSession.sync(ticket, "httpError", error instanceof Failure f ? f.details() :
-                            new Error("HTTP stream failed", SendEvidence.UNKNOWN, true, null, 0, false), Void.class),
+                    error -> JniSession.sync(ticket, "httpError",
+                            Failure.classify(error, SendEvidence.UNKNOWN).details(), Void.class),
                     () -> JniSession.sync(ticket, "httpComplete", null, Void.class));
-            var cancel = open.apply(request, callbacks);
-            JniSession.onCancel(ticket, reason -> cancel.run());
+            try {
+                var cancel = open.apply(request, callbacks);
+                JniSession.onCancel(ticket, reason -> cancel.run());
+            } catch (RuntimeException error) {
+                callbacks.error().accept(error);
+            }
             return completedStage(null);
         }, null);
     }
