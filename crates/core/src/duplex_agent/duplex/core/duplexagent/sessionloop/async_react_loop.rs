@@ -636,7 +636,12 @@ impl AsyncReactLoop {
                     true,
                 );
             }
-            Disposition::Restore => self.revoke(r),
+            Disposition::Restore => {
+                if let Some(batch) = self.state.inputs.get_mut(&r.input.key) {
+                    batch.restored_unspoken = r.frozen.is_some() && !r.claimed.is_empty();
+                }
+                self.revoke(r);
+            }
             Disposition::End => self.fail(r, "CANCELLED", reason),
         }
     }
@@ -805,6 +810,7 @@ impl AsyncReactLoop {
             from_matcher: r.matched,
             in_window: false,
             released: false,
+            restored_deadline: Time::MAX,
             answer_closed: false,
         };
         let mut intents = Vec::new();
@@ -855,7 +861,11 @@ impl AsyncReactLoop {
                     .set(Kind::Call, &c.plan.call_id, c.deadline);
                 self.state.calls.insert(c.plan.call_id.clone(), c);
             }
-            self.register_window(group);
+            self.register_window(group, r.input.user().map(|u| &u.event));
+        }
+        if r.user() {
+            // 拒识、纯文本和无关计划都不能把重合并资格留给更晚的一轮。
+            self.state.inputs.clear_restored();
         }
         self.state.iterations = iterations;
         let sealed = CancellationToken::new();

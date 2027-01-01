@@ -163,6 +163,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
 
     /**
      * 在本地会话绑定本次输入。文本传非空 query，语音另传 PCM16 和音频模型选项。
+     * 语音 config 指定非空 interruptibleTool 时，可抢占并重合并同名工具的未播报终态回执，默认排队。
      * 观察者在原生工作线程接收 calls、result、seal 和 batch，不能等待同一会话。
      * batch 返回当前工具批次的模板答复，返回 null 沿用已配置的模型策略。
      * 调用方在提交完成或放弃输入时须关闭返回的端点。

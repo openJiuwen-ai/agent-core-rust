@@ -135,7 +135,8 @@ try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, obser
 - `bind(session, turnId, message, pcm, optionsJson, observer)` 绑定一次输入。文本传非空 `query`，两个音频参数传 `null`。语音在 `message` 中传 `query`（转写文本）和可选的 `utterance_id`，另传整段 PCM16 及含 `fcEndpoint`、`fcModel`、`fcSystemPrompt` 的 JSON。默认采样率为 16000 Hz、单声道。`turnId` 必须非空。绑定不允许跨智能体或跨代使用。
 - 文本与语音都先提交。正式用户轮由 `AsyncReactLoop` 并发启动主模型和 RACE 匹配器。可选重载 `bind(session, turnId, message, pcm, optionsJson, observer, matcher)` 将 `SessionApi.Matcher` 绑定到这次语音输入。传 `null` 时保留原有模型行为。绑定阶段不发起推理，普通文本和工具轮不调用此拒识器。
 - 拒识器须迅速返回异步结果。只有在仲裁时限内返回的无工具静默 `HIT` 可以否决 FC 计划，可用 `DuplexReActAgent.rejectVoice()` 构造答复。异常、超时、`MISS` 和无效命中沿用主模型。拒识提交用户输入和 `<silent/>`，不执行落败的工具计划。宿主保留旧播报和已提交的工具。
-- 本地语音绑定在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+- 本地语音绑定默认在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+- 连续语音可以在 `optionsJson` 中传入 `"interruptibleTool":"工具名"`。非空名称开启本次输入抢占和 `duplex.rejoinTool`。下一次符合条件的同名计划可将上次被抢占、未播报的整批终态结果并入窗口，保留原截止时间且不重复执行工具。进度、重试和委派不参与重合并。
 - `ObservedSession.evaluate(input)` 仅供显式只读调用，限无 `replyTo` 的 SA 输入。它返回 `Answer`，不提交历史、不执行工具。使用正式拒识器时直接提交，无需预判。
 - `observer` 是同步的 `Function<String,String>`，在原生工作线程执行，不能等待同一会话。`batch.results` 仅包含当前批的 `call_id`、`name`、`output`。文本模式返回 `null` 沿用模型，空串静默，非空字符串作为答复。语音工具事件为 `calls` 和 `result`。`seal` 携带 `source`、`cursor`、`reason`、`text`、`hasTools` 和 `matcher`（获胜匹配器名，可能为空），一次输入可能多次封口。`admitted()` 和 `completed()` 分别报告受理和完成，检查回执的 `status()` 和 `reason()`，正文只消费封口事件。
 - 提交后调用 `session.cancel(new Target("INPUT", request.inputId()), reason)`。超时、取消、拒识、异常和完成时都要关闭端点。结束会话时调用 `session.release(reason)`，实例注销时调用 `agent.close()`。

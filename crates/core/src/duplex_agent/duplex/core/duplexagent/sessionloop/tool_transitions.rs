@@ -7,6 +7,7 @@ use super::super::{
     effect::{Effect, Projection, ReplyTask, Trace},
     loop_event::{Projected, ProjectionStage},
     merge_window::MergeWindow,
+    pending_input::PendingInput,
     round_state::RoundState,
     settlement::{self, Action},
     tool_group::ToolGroup,
@@ -582,7 +583,7 @@ impl AsyncReactLoop {
         }
     }
 
-    pub(super) fn register_window(&mut self, mut group: ToolGroup) {
+    pub(super) fn register_window(&mut self, mut group: ToolGroup, user: Option<&Input>) {
         if let Some(id) = group.members.iter().find(|id| {
             self.state.calls[*id]
                 .strategy
@@ -608,7 +609,90 @@ impl AsyncReactLoop {
                     .facts(json!({"window": window}))
             });
         }
+        if let Some(tool) = user.and_then(|u| u.attributes.get(Input::REJOIN_TOOL)) {
+            self.rejoin_unspoken(&group, tool);
+        }
         self.state.groups.insert(group.id.clone(), group);
+    }
+
+    // 会话代固定配置版本。只把整组可消费的终态报告放回本代的新窗口，不派发工具、不提前消费。
+    fn rejoin_unspoken(&mut self, next: &ToolGroup, tool: &str) {
+        let Some(window) = self.state.window else {
+            return;
+        };
+        if !next.in_window
+            || next.reply.is_some()
+            || tool.trim().is_empty()
+            || next
+                .members
+                .iter()
+                .any(|id| self.state.calls[id].plan.name != tool)
+        {
+            return;
+        }
+        let boundary = after(window.until, self.state.config.extend_ms);
+        let restored: Vec<_> = self
+            .state
+            .inputs
+            .batches()
+            .filter(|b| {
+                b.restored_unspoken
+                    && b.reply.is_none()
+                    && b.deadline > boundary
+                    && b.retry_at.is_none()
+                    && b.attempt == 0
+            })
+            .cloned()
+            .collect();
+        for batch in restored {
+            let Some(groups) = self.rejoin_groups(&batch, tool) else {
+                continue;
+            };
+            self.remove_input(&batch);
+            for id in groups {
+                let group = &mut self.state.groups[&id];
+                group.released = false;
+                group.in_window = true;
+                group.restored_deadline = batch.deadline;
+            }
+            self.diagnostics.record(&mut self.effects, "REJOIN", || {
+                Trace::new(&batch.key).facts(json!({"members":batch.members(),"turn":next.turn}))
+            });
+        }
+    }
+
+    fn rejoin_groups(
+        &self,
+        batch: &PendingInput,
+        tool: &str,
+    ) -> Option<indexmap::IndexSet<String>> {
+        let mut groups = indexmap::IndexSet::new();
+        let members: std::collections::HashSet<_> = batch.members().iter().collect();
+        for id in batch.members() {
+            let call = self.state.calls.get(id)?;
+            if !call.terminal()
+                || call.following.is_some()
+                || call.pending.as_ref()?.message.progress
+                || call.answer_closed
+                || call.plan.name != tool
+                || !call.strategy.as_ref()?.policy.window_eligible
+            {
+                return None;
+            }
+            if !groups.insert(call.group.clone()) {
+                continue;
+            }
+            let group = self.state.groups.get(&call.group)?;
+            if !group.released
+                || group.answer_closed
+                || group.reply.is_some()
+                || group.source != "U"
+                || group.members.iter().any(|k| !members.contains(k))
+            {
+                return None;
+            }
+        }
+        Some(groups)
     }
 
     pub(super) fn close_window(&mut self) {
@@ -671,6 +755,18 @@ impl AsyncReactLoop {
         }
         for (reply, members) in combined {
             if let Some(entry) = self.state.inputs.add_batch(members, reply) {
+                // 多次插话仍以最早一批的原始截止时间为上限。
+                entry.deadline = entry
+                    .members()
+                    .iter()
+                    .map(|id| self.state.groups[&self.state.calls[id].group].restored_deadline)
+                    .min()
+                    .unwrap_or(Time::MAX);
+                if entry.deadline < Time::MAX {
+                    self.state
+                        .deadlines
+                        .set(Kind::Input, &entry.key, entry.deadline);
+                }
                 self.diagnostics
                     .record(&mut self.effects, "READY", || Trace::ready(entry));
             }

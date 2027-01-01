@@ -325,3 +325,88 @@ async fn fully_queued_group_dispatches_both_calls_after_its_progress_commit() {
     s.finish("second", vec![]).await;
     assert_eq!(s.history(), "UAUATTATATA");
 }
+
+async fn interrupt_for(s: &Scenario, id: &str, tool: &str) {
+    let index = s.stops.lock().unwrap().len() - 1;
+    let mut next = input(id);
+    next.attributes
+        .insert("duplex.rejoinTool".into(), tool.into());
+    s.session.submit(next);
+    pump().await;
+    s.stop(index, "STOPPED");
+    pump().await;
+    assert_eq!(s.last().view.origin_id, id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupted_terminal_batch_can_rejoin_twice_without_redispatch() {
+    let s = window(serde_json::json!({})).await;
+    plan(&s, "temperature").await;
+    s.tool(0, "23").await;
+    assert_eq!(s.last().view.source, "T");
+    interrupt_for(&s, "second", "local").await;
+    s.finish("", vec![call("fan")]).await;
+    sent(&s, 1).await;
+    assert_eq!(s.history(), "UAUA");
+    s.tool(1, "3").await;
+    assert_eq!(ids(&s), ["temperature", "fan"]);
+    interrupt_for(&s, "third", "local").await;
+    s.finish("", vec![call("seat")]).await;
+    sent(&s, 2).await;
+    s.tool(2, "off").await;
+    assert_eq!(ids(&s), ["temperature", "fan", "seat"]);
+    s.finish("all", vec![]).await;
+    assert_eq!(s.history(), "UAUAUATTTA");
+    assert_eq!(
+        s.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|e| e.call.call_id.as_str())
+            .collect::<Vec<_>>(),
+        ["temperature", "fan", "seat"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn unrelated_or_expiring_batches_stay_separate() {
+    for mode in ["ordinary", "unrelated", "expiring"] {
+        let config = if mode == "expiring" {
+            serde_json::json!({"roundMs":6000})
+        } else {
+            serde_json::json!({})
+        };
+        let s = window(config).await;
+        plan(&s, "a").await;
+        s.tool(0, "one").await;
+        match mode {
+            "ordinary" => {
+                s.user("two").await;
+            }
+            "unrelated" => interrupt_for(&s, "two", "different").await,
+            _ => interrupt_for(&s, "two", "local").await,
+        }
+        s.finish("", vec![call("b")]).await;
+        sent(&s, 1).await;
+        s.tool(1, "two").await;
+        assert_eq!(ids(&s), ["a"], "{mode}");
+        s.finish("first", vec![]).await;
+        assert_eq!(ids(&s), ["b"]);
+        s.finish("second", vec![]).await;
+        assert_eq!(s.history(), "UAUATATA");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejoin_never_renews_the_original_batch_budget() {
+    let s = window(serde_json::json!({"roundMs":12000})).await;
+    plan(&s, "a").await;
+    s.tool(0, "one").await;
+    advance(2000).await;
+    interrupt_for(&s, "two", "local").await;
+    s.finish("", vec![call("b")]).await;
+    sent(&s, 1).await;
+    s.tool(1, "two").await;
+    assert_eq!(ids(&s), ["a", "b"]);
+    assert!(s.last().remaining <= Duration::from_secs(10));
+}

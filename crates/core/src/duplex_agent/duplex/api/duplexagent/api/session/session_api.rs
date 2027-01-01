@@ -121,10 +121,12 @@ pub struct Input {
     pub reply_to: Option<String>,
     pub remaining: Duration,
     /// `duplex.preemptActiveRound=false` 仅排队，不抢占活动轮或撤销已排队的重试。省略时沿用默认抢占策略。
+    /// 指定 `duplex.rejoinTool` 时，上一批被抢占且未播报的同名终态工具回执可随下一次匹配计划重入窗口。
     pub attributes: Attributes,
 }
 
 impl Input {
+    pub(crate) const REJOIN_TOOL: &'static str = "duplex.rejoinTool";
     pub(crate) const PREEMPT_ACTIVE_ROUND: &'static str = "duplex.preemptActiveRound";
 
     // Java Duration.toMillis 向下取整，正预算至少保留一毫秒，超长预算按 long 上限处理。

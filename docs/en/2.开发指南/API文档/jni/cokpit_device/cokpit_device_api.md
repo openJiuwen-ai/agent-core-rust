@@ -93,7 +93,7 @@ Use `agent.bind` to attach an observer to each input. Use `session.submit` direc
 
 Only a timely silent match without tools can reject the input. Pass `null` or use the overload without a matcher for model-only behavior. On rejection, close this binding while preserving the session and earlier tasks.
 
-Call `agent.withHistoryStore(store, texts)` before the first session to bind an instance-specific checkpoint store and user transcript reader. See [instance history and recovery](../duplexagent/session_engine.md#restoring-history-across-instances).
+Call `agent.withHistoryStore(store, texts)` before the first session to bind an instance-specific checkpoint store and user transcript reader. For continuous speech, set `interruptibleTool` in the `optionsJson` argument to `bind` to let eligible interrupted, unspoken results for that tool rejoin the next batch. The default remains queued speech. See [instance history and recovery](../duplexagent/session_engine.md#restoring-history-across-instances).
 
 ## 4. Related links
 

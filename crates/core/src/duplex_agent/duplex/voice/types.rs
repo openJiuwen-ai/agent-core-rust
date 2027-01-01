@@ -467,6 +467,12 @@ pub trait FcStreamSink: Send + Sync {
 /// 容器（非流式），但输出 token 仍通过 `sink` 流式回调。
 #[async_trait]
 pub trait AudioFcPort: Send + Sync {
+    /// 实时语音模型允许重合并的工具名。非空时输入可抢占未播报的工具轮，默认排队。
+    /// 名称须在一次绑定期间保持不变。只有同名、完整且未超时的工具组才可重入窗口。
+    fn interruptible_tool(&self) -> Option<&str> {
+        None
+    }
+
     /// 第一段：音频 + 文本历史 → reject / answer / tool calls。
     async fn infer_audio(
         &self,

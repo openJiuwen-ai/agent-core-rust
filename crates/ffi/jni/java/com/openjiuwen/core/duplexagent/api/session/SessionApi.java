@@ -64,7 +64,10 @@ public final class SessionApi {
         }
     }
 
-    /** attributes 中 duplex.preemptActiveRound=false 表示立即排队但不抢占活动轮或撤销重试。省略时沿用默认策略。 */
+    /**
+     * attributes 中 duplex.preemptActiveRound=false 表示立即排队但不抢占活动轮或撤销重试。省略时沿用默认策略。
+     * duplex.rejoinTool 指定允许重合并的工具，只有同名且完整、未播报的终态回执才可能重新入窗。
+     */
     public record Input(String inputId,
             String text,
             Optional<String> replyTo,

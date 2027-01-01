@@ -130,11 +130,22 @@ impl BoundInput {
             text: self.query.clone(),
             reply_to: None,
             remaining: Duration::from_secs(300),
-            // 未仲裁的插话也要立即入箱，但不能让它提前取消上一轮的推理。
-            attributes: if self.owner.voice.is_some() {
-                Attributes::from([(Input::PREEMPT_ACTIVE_ROUND.into(), "false".into())])
-            } else {
-                Attributes::new()
+            // 普通语音先排队，实时模型只有显式声明可中断的工具才参与抢占。
+            attributes: match &self.owner.voice {
+                None => Attributes::new(),
+                Some(voice) => match voice
+                    .fc
+                    .interruptible_tool()
+                    .filter(|t| !t.trim().is_empty())
+                {
+                    None => {
+                        Attributes::from([(Input::PREEMPT_ACTIVE_ROUND.into(), "false".into())])
+                    }
+                    Some(name) => Attributes::from([
+                        (Input::PREEMPT_ACTIVE_ROUND.into(), "true".into()),
+                        (Input::REJOIN_TOOL.into(), name.into()),
+                    ]),
+                },
             },
         }
     }

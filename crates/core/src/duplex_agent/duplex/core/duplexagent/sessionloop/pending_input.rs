@@ -15,6 +15,8 @@ pub(super) struct PendingInput {
     pub(super) attempt: u32,
     pub(super) retry_at: Option<Time>,
     pub(super) subject: Subject,
+    // 仅被 U 抢占且尚未播报的冻结 T 可在下一次用户提交时重合并。
+    pub(super) restored_unspoken: bool,
 }
 impl PendingInput {
     pub(super) fn user(&self) -> Option<&ReceivedInput> {

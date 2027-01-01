@@ -93,7 +93,7 @@ core_profile=cockipt_device
 
 仅在时限内返回的无工具静默命中可以拒识。传 `null` 或使用不带 Matcher 的重载即可沿用模型。拒识时关闭本次输入绑定，保留原会话和旧任务。
 
-先于首次会话调用 `agent.withHistoryStore(store, texts)` 可绑定实例专用的检查点和用户转写读取回调。详见[实例历史与恢复](../duplexagent/session_engine.md#跨实例恢复历史)。
+先于首次会话调用 `agent.withHistoryStore(store, texts)` 可绑定实例专用的检查点和用户转写读取回调。连续语音可在 `bind` 的 `optionsJson` 中设置 `interruptibleTool`，让被插话打断且尚未播报的同名工具结果有条件地并入下一批。未设置时语音仍按队列处理。详见[实例历史与恢复](../duplexagent/session_engine.md#跨实例恢复历史)。
 
 ## 4. 相关链接
 

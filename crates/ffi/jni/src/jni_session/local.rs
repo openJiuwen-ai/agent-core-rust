@@ -281,8 +281,11 @@ fn audio_executor(
     );
     let store = Arc::new(InMemoryAudioSegmentStore::default());
     store.put(key, audio);
-    let fc =
+    let mut fc =
         HttpAudioFcClient::new(parse_fc_config(&config)?).map_err(|e| e.message().to_owned())?;
+    if let Some(tool) = config.get("interruptibleTool").and_then(Value::as_str) {
+        fc = fc.with_interruptible_tool(tool);
+    }
     let limit = config["maxToolRounds"].as_u64().unwrap_or(3).max(1) as usize;
     Ok(
         VoiceAgentTurnExecutor::new(agent, Arc::new(fc), store, limit)

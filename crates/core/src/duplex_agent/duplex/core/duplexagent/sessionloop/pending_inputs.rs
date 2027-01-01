@@ -22,6 +22,7 @@ impl PendingInputs {
             deadline: arrival.deadline,
             attempt: 0,
             retry_at: None,
+            restored_unspoken: false,
             subject: Subject::User(arrival.into()),
         };
         self.users.insert(key.clone(), input);
@@ -31,7 +32,7 @@ impl PendingInputs {
         &mut self,
         members: Vec<String>,
         reply: Option<String>,
-    ) -> Option<&PendingInput> {
+    ) -> Option<&mut PendingInput> {
         if members.is_empty() {
             return None;
         }
@@ -46,10 +47,11 @@ impl PendingInputs {
                 deadline: Time::MAX,
                 attempt: 0,
                 retry_at: None,
+                restored_unspoken: false,
                 subject: Subject::Batch(members.into()),
             },
         );
-        self.batches.last().map(|(_, entry)| entry)
+        self.batches.last_mut().map(|(_, entry)| entry)
     }
     pub(super) fn select_next(&self) -> Option<&PendingInput> {
         // 后来的非抢占输入不能越过正在退避的重试。普通输入仍按原策略优先。
@@ -102,6 +104,11 @@ impl PendingInputs {
     pub(super) fn remove(&mut self, key: &str) {
         self.users.shift_remove(key);
         self.batches.shift_remove(key);
+    }
+    pub(super) fn clear_restored(&mut self) {
+        for batch in self.batches.values_mut() {
+            batch.restored_unspoken = false;
+        }
     }
     pub(super) fn batches(&self) -> impl Iterator<Item = &PendingInput> {
         self.batches.values()

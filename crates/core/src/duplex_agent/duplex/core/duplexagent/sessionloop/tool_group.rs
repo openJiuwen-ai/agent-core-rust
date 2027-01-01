@@ -12,5 +12,6 @@ pub(super) struct ToolGroup {
     pub(super) from_matcher: bool,
     pub(super) in_window: bool,
     pub(super) released: bool,
+    pub(super) restored_deadline: super::values::Time,
     pub(super) answer_closed: bool,
 }
