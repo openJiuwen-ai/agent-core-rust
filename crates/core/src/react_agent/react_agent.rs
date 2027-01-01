@@ -2573,8 +2573,7 @@ impl ReActAgent {
                 resources.clear();
             }
             let job = ToolJob {
-                // 原串行入口按 ID 回写。共享会话及显式执行策略按整批原位置合并。
-                history_index: (!legacy_serial).then_some(index),
+                history_index: index,
                 call,
                 resource,
             };
@@ -3143,7 +3142,7 @@ enum ToolRun<'a, 'turn> {
 }
 
 struct ToolJob<'a> {
-    history_index: Option<usize>,
+    history_index: usize,
     call: &'a ToolCall,
     resource: Option<String>,
 }
@@ -3303,11 +3302,11 @@ impl Drop for ToolDispatchSlot<'_> {
 
 async fn record_effective_tool_call(
     context: &mut TurnContext<'_>,
-    history_index: Option<usize>,
+    history_index: usize,
     original: &crate::models::ToolCall,
     effective: &crate::models::ToolCall,
 ) {
-    if history_index.is_some() && original == effective {
+    if original == effective {
         return;
     }
     context
@@ -3317,10 +3316,8 @@ async fn record_effective_tool_call(
                 .iter_mut()
                 .rev()
                 .find_map(|message| message.tool_calls.as_mut())
-                .and_then(|calls| match history_index {
-                    Some(index) => calls.get_mut(index).filter(|call| **call == *original),
-                    None => calls.iter_mut().find(|call| call.id == original.id),
-                });
+                .and_then(|calls| calls.get_mut(history_index))
+                .filter(|call| **call == *original);
             if let Some(call) = call {
                 *call = effective.clone();
                 context.set_messages(transcript);
