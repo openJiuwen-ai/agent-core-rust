@@ -47,6 +47,8 @@ pub(super) enum LoopEvent {
     ),
     #[cfg(test)]
     History(tokio::sync::oneshot::Sender<Arc<[Message]>>),
+    #[cfg(test)]
+    Reconfigured(Arc<Config>),
     Input(Input),
     Cancel(Option<u64>, Target, String),
     Refreshed(Arc<Catalog>),

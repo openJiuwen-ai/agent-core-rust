@@ -10,6 +10,11 @@ use std::{
     sync::Arc,
 };
 
+pub(super) struct Window {
+    pub(super) timing: MergeWindow,
+    pub(super) config: Arc<Config>,
+}
+
 pub(super) struct SessionState {
     pub(super) snapshot: Snapshot,
     pub(super) config: Arc<Config>,
@@ -32,7 +37,7 @@ pub(super) struct SessionState {
     pub(super) active: Option<RoundState>,
     pub(super) closed: bool,
     pub(super) deadlines: DeadlineIndex,
-    pub(super) window: Option<MergeWindow>,
+    pub(super) windows: IndexMap<u64, Window>,
     pub(super) window_cycle: u64,
     // 只保留已提交且仍需等待工具、输出或写入确认的输入。
     pub(super) completions: IndexMap<String, Receipt>,
@@ -75,7 +80,7 @@ impl SessionState {
             active: None,
             closed: false,
             deadlines: DeadlineIndex::default(),
-            window: None,
+            windows: IndexMap::new(),
             window_cycle: 0,
             completions: IndexMap::new(),
             epoch: 0,

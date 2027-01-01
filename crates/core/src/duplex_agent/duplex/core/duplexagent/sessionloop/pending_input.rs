@@ -1,4 +1,8 @@
-use super::{deadline_index::Kind, received_input::ReceivedInput, values::Time};
+use super::{
+    deadline_index::Kind,
+    received_input::ReceivedInput,
+    values::{Config, Time},
+};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -9,6 +13,8 @@ pub(super) enum Subject {
 #[derive(Clone, Debug)]
 pub(super) struct PendingInput {
     pub(super) key: String,
+    // 用户入箱时固定配置，工具批次沿用来源工具组的配置，重试不换版本。
+    pub(super) config: Arc<Config>,
     pub(super) ready_seq: u64,
     pub(super) reply: Option<String>,
     pub(super) deadline: Time,

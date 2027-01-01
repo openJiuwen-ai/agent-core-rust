@@ -9,6 +9,7 @@ use super::super::{
     merge_window::MergeWindow,
     pending_input::PendingInput,
     round_state::RoundState,
+    session_state::Window,
     settlement::{self, Action},
     tool_group::ToolGroup,
     tool_policy,
@@ -588,12 +589,12 @@ impl AsyncReactLoop {
             self.state.calls[*id]
                 .strategy
                 .as_ref()
-                .is_some_and(|p| MergeWindow::eligible(&self.state.config, &group.source, p))
+                .is_some_and(|p| MergeWindow::eligible(&group.config, &group.source, p))
         }) {
             group.in_window = true;
             self.state.window_cycle += 1;
             // 开窗时一起固定两个时长。后来的纯文本输入不能改写在途窗口。
-            let config = &self.state.config;
+            let config = &group.config;
             let window = MergeWindow::open(
                 self.state.window_cycle,
                 group.turn,
@@ -602,8 +603,14 @@ impl AsyncReactLoop {
             );
             self.state
                 .deadlines
-                .set(Kind::Window, "window", window.until);
-            self.state.window = Some(window);
+                .set(Kind::Window, &config.version.to_string(), window.until);
+            self.state.windows.insert(
+                config.version,
+                Window {
+                    timing: window,
+                    config: config.clone(),
+                },
+            );
             self.diagnostics.record(&mut self.effects, "WINDOW", || {
                 Trace::call(&self.state.calls[id], Trace::window(window))
                     .facts(json!({"window": window}))
@@ -615,9 +622,10 @@ impl AsyncReactLoop {
         self.state.groups.insert(group.id.clone(), group);
     }
 
-    // 会话代固定配置版本。只把整组可消费的终态报告放回本代的新窗口，不派发工具、不提前消费。
+    // 仅让同一配置版本下的整批终态回执重入窗口，不派发工具、不提前消费。
     fn rejoin_unspoken(&mut self, next: &ToolGroup, tool: &str) {
-        let Some(window) = self.state.window else {
+        let version = next.config.version;
+        let Some(window) = self.state.windows.get(&version) else {
             return;
         };
         if !next.in_window
@@ -630,7 +638,7 @@ impl AsyncReactLoop {
         {
             return;
         }
-        let boundary = after(window.until, self.state.config.extend_ms);
+        let boundary = after(window.timing.until, window.config.extend_ms);
         let restored: Vec<_> = self
             .state
             .inputs
@@ -645,7 +653,7 @@ impl AsyncReactLoop {
             .cloned()
             .collect();
         for batch in restored {
-            let Some(groups) = self.rejoin_groups(&batch, tool) else {
+            let Some(groups) = self.rejoin_groups(&batch, tool, version) else {
                 continue;
             };
             self.remove_input(&batch);
@@ -665,6 +673,7 @@ impl AsyncReactLoop {
         &self,
         batch: &PendingInput,
         tool: &str,
+        version: u64,
     ) -> Option<indexmap::IndexSet<String>> {
         let mut groups = indexmap::IndexSet::new();
         let members: std::collections::HashSet<_> = batch.members().iter().collect();
@@ -683,7 +692,8 @@ impl AsyncReactLoop {
                 continue;
             }
             let group = self.state.groups.get(&call.group)?;
-            if !group.released
+            if group.config.version != version
+                || !group.released
                 || group.answer_closed
                 || group.reply.is_some()
                 || group.source != "U"
@@ -695,45 +705,52 @@ impl AsyncReactLoop {
         Some(groups)
     }
 
-    pub(super) fn close_window(&mut self) {
-        if let Some(window) = self.state.window {
-            self.diagnostics
-                .record(&mut self.effects, "WINDOW_CLOSE", || {
-                    let members = self
-                        .state
-                        .groups
-                        .values()
-                        .filter(|group| group.in_window)
-                        .flat_map(|group| &group.members)
-                        .collect::<Vec<_>>();
-                    let placeholder = format!("window-{}", window.cycle);
-                    let mocks = members
-                        .iter()
-                        .filter(|id| {
-                            self.state.calls[**id]
-                                .pending
-                                .as_ref()
-                                .is_some_and(|d| d.key.delivery_id == placeholder)
-                        })
-                        .collect::<Vec<_>>();
-                    let reason = if self.now >= window.until {
-                        "timeout"
-                    } else {
-                        "ready"
-                    };
-                    Trace::new(reason).facts(json!({
-                        "cycle": window.cycle,
-                        "start": window.start,
-                        "until": window.until,
-                        "extended": window.extended,
-                        "members": members,
-                        "placeholders": mocks,
-                        "latestTurn": window.latest_turn
-                    }))
-                });
-        }
+    pub(super) fn close_window(&mut self, version: u64) {
+        let Some(current) = self.state.windows.shift_remove(&version) else {
+            return;
+        };
+        let window = current.timing;
+        self.diagnostics
+            .record(&mut self.effects, "WINDOW_CLOSE", || {
+                let members = self
+                    .state
+                    .groups
+                    .values()
+                    .filter(|group| group.in_window_for(version))
+                    .flat_map(|group| &group.members)
+                    .collect::<Vec<_>>();
+                let placeholder = format!("window-{}", window.cycle);
+                let mocks = members
+                    .iter()
+                    .filter(|id| {
+                        self.state.calls[**id]
+                            .pending
+                            .as_ref()
+                            .is_some_and(|d| d.key.delivery_id == placeholder)
+                    })
+                    .collect::<Vec<_>>();
+                let reason = if self.now >= window.until {
+                    "timeout"
+                } else {
+                    "ready"
+                };
+                Trace::new(reason).facts(json!({
+                    "cycle": window.cycle,
+                    "start": window.start,
+                    "until": window.until,
+                    "extended": window.extended,
+                    "members": members,
+                    "placeholders": mocks,
+                    "latestTurn": window.latest_turn
+                }))
+            });
         let mut combined = IndexMap::<Option<String>, Vec<String>>::new();
-        for group in self.state.groups.values_mut().filter(|g| g.in_window) {
+        for group in self
+            .state
+            .groups
+            .values_mut()
+            .filter(|g| g.in_window_for(version))
+        {
             group.in_window = false;
             if group.answer_closed
                 || group.released
@@ -754,7 +771,7 @@ impl AsyncReactLoop {
             );
         }
         for (reply, members) in combined {
-            if let Some(entry) = self.state.inputs.add_batch(members, reply) {
+            if let Some(entry) = self.state.inputs.add_batch(members, reply, &current.config) {
                 // 多次插话仍以最早一批的原始截止时间为上限。
                 entry.deadline = entry
                     .members()
@@ -771,41 +788,45 @@ impl AsyncReactLoop {
                     .record(&mut self.effects, "READY", || Trace::ready(entry));
             }
         }
-        if let Some(w) = self.state.window.take() {
-            log::trace!(
-                "合并窗口结束 cycle={} elapsed_ns={}",
-                w.cycle,
-                self.now.saturating_sub(w.start)
-            );
-        }
-        self.state.deadlines.remove(Kind::Window, "window");
+        log::trace!(
+            "合并窗口结束 cycle={} elapsed_ns={}",
+            window.cycle,
+            self.now.saturating_sub(window.start)
+        );
+        self.state
+            .deadlines
+            .remove(Kind::Window, &version.to_string());
     }
 
     pub(super) fn observe_hold(&mut self, id: &str, previous: Option<DeliveryKey>) {
-        let Some(window) = self.state.window else {
-            return;
-        };
         let Some(call) = self.state.calls.get(id) else {
             return;
         };
         let Some(item) = &call.pending else { return };
-        if previous.as_ref() == Some(&item.key) || !self.state.groups[&call.group].in_window {
+        let Some(group) = self.state.groups.get(&call.group) else {
+            return;
+        };
+        if previous.as_ref() == Some(&item.key) || !group.in_window {
             return;
         }
+        let version = group.config.version;
+        let Some(window) = self.state.windows.get(&version) else {
+            return;
+        };
         self.diagnostics
             .record(&mut self.effects, "WINDOW_HOLD", || {
                 let missing = self
                     .state
                     .groups
                     .values()
-                    .filter(|group| group.in_window)
+                    .filter(|group| group.in_window_for(version))
                     .flat_map(|group| &group.members)
                     .filter(|key| !self.state.calls[*key].satisfied())
                     .collect::<Vec<_>>();
                 let pending_user = self.state.inputs.waiting_user("")
                     || self.state.active.as_ref().is_some_and(RoundState::user);
                 Trace::call(call, "waiting").facts(json!({
-                    "cycle": window.cycle,
+                    "cycle": window.timing.cycle,
                     "missing": missing,
                     "key": item.key,
                     "pendingUser": pending_user

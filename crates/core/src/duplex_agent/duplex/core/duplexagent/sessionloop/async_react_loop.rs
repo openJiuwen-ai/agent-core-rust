@@ -21,7 +21,7 @@ use super::{
     values::*,
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 // 文件名与 Java 同包类对应。作为循环的私有子模块，两个实现无需向邮箱暴露可变状态。
@@ -66,7 +66,7 @@ impl AsyncReactLoop {
         self.diagnostics.receive(envelope.seq, envelope.at);
         self.now = envelope.at;
         self.seq = envelope.seq;
-        let reported = if self.diagnostics.enabled() && self.state.window.is_some() {
+        let reported = if self.diagnostics.enabled() && !self.state.windows.is_empty() {
             let call = match &envelope.event {
                 LoopEvent::Reported(call, ..) => Some(call),
                 LoopEvent::Projected(event) => Some(&event.task.call),
@@ -243,6 +243,8 @@ impl AsyncReactLoop {
             History(reply) => {
                 let _ = reply.send(self.state.snapshot.history.clone().into());
             }
+            #[cfg(test)]
+            Reconfigured(config) => self.state.config = config,
             Input(input) => self.arrival(input),
             Cancel(req, target, reason) => {
                 let applied = self.cancel(&target, &reason);
@@ -376,7 +378,7 @@ impl AsyncReactLoop {
             generation: s.identity.generation,
             epoch,
             revision: s.snapshot.revision,
-            definition_version: s.config.version,
+            definition_version: input.config.version,
             catalog_revision: s.catalog.revision,
             source: if input.user().is_some() { "U" } else { "T" }.into(),
             origin_id: input
@@ -406,9 +408,7 @@ impl AsyncReactLoop {
             return;
         }
         self.state.deadlines.remove(Kind::Input, &input.key);
-        input.deadline = input
-            .deadline
-            .min(after(self.now, self.state.config.round_ms));
+        input.deadline = input.deadline.min(after(self.now, input.config.round_ms));
         self.state.inputs.get_mut(&input.key).unwrap().deadline = input.deadline;
         let mut env = self.state.snapshot.environment.clone();
         for (k, v) in &self.state.snapshot.references {
@@ -420,7 +420,7 @@ impl AsyncReactLoop {
             env.remove("annotateInterrupt");
             env.insert(
                 "awaitingToolAnswer".into(),
-                (user.awaiting_tool_answer && !self.state.config.interrupt_prefix.is_empty())
+                (user.awaiting_tool_answer && !input.config.interrupt_prefix.is_empty())
                     .to_string(),
             );
             if input.attempt == 0 {
@@ -451,9 +451,7 @@ impl AsyncReactLoop {
             env.insert("persist.environment.writer".into(), writer.clone());
         }
         let view = self.view(&input, self.state.epoch, self.state.segment, env);
-        let until = input
-            .deadline
-            .min(after(self.now, self.state.config.prepare_ms));
+        let until = input.deadline.min(after(self.now, input.config.prepare_ms));
         let mut round = RoundState::new(view, input, self.state.catalog.clone(), commit, until);
         self.diagnostics.record(&mut self.effects, "SELECT", || {
             Trace::round(&round, format!("attempt={}", round.input.attempt))
@@ -478,7 +476,7 @@ impl AsyncReactLoop {
                 r.stage_deadline = r
                     .input
                     .deadline
-                    .min(after(self.now, self.state.config.capacity_ms));
+                    .min(after(self.now, r.input.config.capacity_ms));
                 self.effects.push(Effect::Reserve(p));
             }
         } else if r.phase == Phase::WaitModel && r.granted {
@@ -509,7 +507,7 @@ impl AsyncReactLoop {
                     .get("annotateInterrupt")
                     .is_some_and(|v| v == "true");
             let prefix = if user.answering_tools || annotated {
-                self.state.config.interrupt_prefix.as_str()
+                r.input.config.interrupt_prefix.as_str()
             } else {
                 ""
             };
@@ -796,12 +794,13 @@ impl AsyncReactLoop {
                     r.commit.clone(),
                     p.clone(),
                     &r.catalog,
-                    after(self.now, self.state.config.budget(&p.name)),
+                    after(self.now, r.input.config.budget(&p.name)),
                 )
             })
             .collect();
         let group = ToolGroup {
             id: r.commit.clone(),
+            config: r.input.config.clone(),
             turn: revision,
             source: r.view.source.clone(),
             reply: r.input.reply.clone(),
@@ -996,7 +995,9 @@ impl AsyncReactLoop {
             self.settle();
             return;
         };
-        if c.phase == CallPhase::Registered && self.state.config.concurrent_policy {
+        let config = &self.state.groups[&c.group].config;
+        if c.phase == CallPhase::Registered && config.concurrent_policy {
+            let b2_ms = config.b2_ms;
             let mut cancel = Vec::new();
             let mut wait = Vec::new();
             for (old_id, old) in &self.state.calls {
@@ -1038,7 +1039,7 @@ impl AsyncReactLoop {
                 });
                 self.state
                     .deadlines
-                    .set(Kind::B2, &id, after(self.now, self.state.config.b2_ms));
+                    .set(Kind::B2, &id, after(self.now, b2_ms));
                 return;
             }
         }
@@ -1052,7 +1053,7 @@ impl AsyncReactLoop {
                     "attempt": c.attempt,
                     "catalog": c.catalog,
                     "policy": Trace::policy(&strategy),
-                    "budgetMs": self.state.config.budget(&c.plan.name),
+                    "budgetMs": group.config.budget(&c.plan.name),
                     "deadline": c.deadline
                 }))
             });
@@ -1176,7 +1177,11 @@ impl AsyncReactLoop {
                     c.retry_due = true;
                 }
             }
-            Kind::Window => self.window_due(),
+            Kind::Window => {
+                if let Ok(version) = id.parse() {
+                    self.window_due(version);
+                }
+            }
             Kind::Input => self.expire_input(id),
             Kind::Delegation => self.seal(id, "FAILED", "TIMEOUT", "TIMEOUT"),
             Kind::Write => self.write_due(id),
@@ -1214,14 +1219,17 @@ impl AsyncReactLoop {
         }
     }
 
-    fn window_due(&mut self) {
-        let Some(w) = self.state.window else { return };
+    fn window_due(&mut self, version: u64) {
+        let Some(current) = self.state.windows.get_mut(&version) else {
+            return;
+        };
+        let w = current.timing;
         let mut missing = Vec::new();
         for g in self
             .state
             .groups
             .values()
-            .filter(|g| g.in_window && !g.answer_closed)
+            .filter(|g| g.in_window_for(version) && !g.answer_closed)
         {
             for id in &g.members {
                 let c = &self.state.calls[id];
@@ -1236,12 +1244,14 @@ impl AsyncReactLoop {
         }
         let (extension, placeholders) = w.at_boundary(
             missing,
-            self.state.config.extend_ms,
-            self.state.config.timeout_settle,
+            current.config.extend_ms,
+            current.config.timeout_settle,
         );
         if let Some(next) = extension {
-            self.state.window = Some(next);
-            self.state.deadlines.set(Kind::Window, "window", next.until);
+            current.timing = next;
+            self.state
+                .deadlines
+                .set(Kind::Window, &version.to_string(), next.until);
             self.diagnostics.record(&mut self.effects, "EXTEND", || {
                 Trace::new(Trace::window(next)).facts(json!({"window": next}))
             });
@@ -1260,7 +1270,7 @@ impl AsyncReactLoop {
                 Trace::call(&self.state.calls[&id], Trace::window(w))
             });
         }
-        self.close_window();
+        self.close_window(version);
     }
 
     fn settle(&mut self) {
@@ -1291,10 +1301,10 @@ impl AsyncReactLoop {
             }
             self.remove_input(&batch);
         }
-        let mut wait = self.state.inputs.waiting_user("")
-            || self.state.active.as_ref().is_some_and(RoundState::user);
-        let mut has_member = false;
         let s = &mut self.state;
+        let wait = !s.windows.is_empty()
+            && (s.inputs.waiting_user("") || s.active.as_ref().is_some_and(RoundState::user));
+        let mut held = HashSet::new();
         for group in s.groups.values_mut().filter(|g| !g.answer_closed) {
             let complete =
                 !group.released && group.members.iter().all(|id| s.calls[id].satisfied());
@@ -1307,7 +1317,10 @@ impl AsyncReactLoop {
                 Release::Following => {
                     for id in pending {
                         if !s.inputs.references(&id) {
-                            if let Some(entry) = s.inputs.add_batch(vec![id], group.reply.clone()) {
+                            if let Some(entry) =
+                                s.inputs
+                                    .add_batch(vec![id], group.reply.clone(), &group.config)
+                            {
                                 self.diagnostics
                                     .record(&mut self.effects, "READY", || Trace::ready(entry));
                             }
@@ -1315,23 +1328,32 @@ impl AsyncReactLoop {
                     }
                 }
                 Release::HoldWindow => {
-                    has_member = true;
-                    wait = true;
+                    held.insert(group.config.version);
                 }
-                Release::ReadyWindow => has_member = true,
+                Release::ReadyWindow if wait => {
+                    held.insert(group.config.version);
+                }
                 Release::Group => {
                     group.released = true;
-                    if let Some(entry) = s.inputs.add_batch(pending.collect(), group.reply.clone())
+                    if let Some(entry) =
+                        s.inputs
+                            .add_batch(pending.collect(), group.reply.clone(), &group.config)
                     {
                         self.diagnostics
                             .record(&mut self.effects, "READY", || Trace::ready(entry));
                     }
                 }
-                Release::Wait => {}
+                Release::ReadyWindow | Release::Wait => {}
             }
         }
-        if s.window.is_some() && (!has_member || !wait) {
-            self.close_window();
+        let ready: Vec<_> = s
+            .windows
+            .keys()
+            .copied()
+            .filter(|version| !held.contains(version))
+            .collect();
+        for version in ready {
+            self.close_window(version);
         }
     }
 }

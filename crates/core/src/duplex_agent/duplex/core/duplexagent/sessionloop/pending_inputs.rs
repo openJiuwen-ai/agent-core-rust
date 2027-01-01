@@ -2,9 +2,10 @@
 use super::{
     pending_input::{PendingInput, Subject},
     received_input::ReceivedInput,
-    values::Time,
+    values::{Config, Time},
 };
 use indexmap::IndexMap;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct PendingInputs {
@@ -13,10 +14,11 @@ pub(super) struct PendingInputs {
     serial: u64,
 }
 impl PendingInputs {
-    pub(super) fn add_user(&mut self, arrival: ReceivedInput) -> String {
+    pub(super) fn add_user(&mut self, arrival: ReceivedInput, config: Arc<Config>) -> String {
         let key = format!("user-{}", arrival.seq);
         let input = PendingInput {
             key: key.clone(),
+            config,
             ready_seq: 0,
             reply: arrival.event.reply_to.clone(),
             deadline: arrival.deadline,
@@ -32,6 +34,7 @@ impl PendingInputs {
         &mut self,
         members: Vec<String>,
         reply: Option<String>,
+        config: &Arc<Config>,
     ) -> Option<&mut PendingInput> {
         if members.is_empty() {
             return None;
@@ -42,6 +45,7 @@ impl PendingInputs {
             key.clone(),
             PendingInput {
                 key,
+                config: config.clone(),
                 ready_seq: self.serial,
                 reply,
                 deadline: Time::MAX,

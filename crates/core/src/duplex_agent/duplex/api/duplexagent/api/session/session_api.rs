@@ -121,7 +121,8 @@ pub struct Input {
     pub reply_to: Option<String>,
     pub remaining: Duration,
     /// `duplex.preemptActiveRound=false` 仅排队，不抢占活动轮或撤销已排队的重试。省略时沿用默认抢占策略。
-    /// 指定 `duplex.rejoinTool` 时，上一批被抢占且未播报的同名终态工具回执可随下一次匹配计划重入窗口。
+    /// 指定 `duplex.rejoinTool` 时，被抢占且未播报的整批同名终态回执可重入同版本窗口。
+    /// 原截止时间必须晚于该窗口按输入时配置延长后的结束时间。
     pub attributes: Attributes,
 }
 

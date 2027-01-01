@@ -225,7 +225,9 @@ let stopped = agent.stop_sessions("DRAIN").await;
 
 本地语音绑定默认在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
 
-连续语音可用 `HttpAudioFcClient::with_interruptible_tool(name)` 或实现 `AudioFcPort::interruptible_tool` 指定一个可抢占的工具名。非空名称为本次输入开启抢占，并设置 `duplex.rejoinTool`。当未播报的工具答复被用户输入抢占，下一条符合条件的同名工具计划可将原批次整体并入新窗口。只接受仍有预算的同名终态结果，排除进度、重试、委派和不完整的组。保留原截止时间，不重复执行工具。空白名称仍按默认策略排队。
+连续语音可用 `HttpAudioFcClient::with_interruptible_tool(name)` 或实现 `AudioFcPort::interruptible_tool` 指定一个可抢占的工具名。非空名称为本次输入开启抢占，并设置 `duplex.rejoinTool`。空白名称仍按默认策略排队。
+
+当未播报的工具答复被用户输入抢占，下一条同名工具计划可将原批次整体并入新窗口。所有工具组必须与新计划使用同一配置版本，且原截止时间必须晚于窗口延长后的结束时间。等待和延长时长按新输入入箱时的配置计算。只合并完整的终态结果，进度、重试和委派不参与。重合并保留原截止时间，不重复执行工具。
 
 宿主可通过 `turns::InputObserver::rejection_matcher()` 返回本次语音的拒识器，默认返回 `None`。正式用户轮在同一上下文上并发调度 `rejector_llm` 和音频 FC，匹配等待受输入预算和 `matcherMs` 限制，模型完成后最多再等待 `raceMs`。仅及时、静默且不带工具的 `Match::Hit` 可以拒识。未命中、异常、超时或无效候选沿用模型结果。静默拒识提交用户输入和 `<silent/>`，不执行落败计划，也不播报标记。
 

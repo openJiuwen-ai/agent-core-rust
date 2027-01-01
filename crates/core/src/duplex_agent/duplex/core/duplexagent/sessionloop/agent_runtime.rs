@@ -1036,3 +1036,253 @@ impl Session {
         self.slot.released().await
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use async_trait::async_trait;
+
+    struct Ports {
+        requests: mpsc::UnboundedSender<(RoundInput, FrameSink)>,
+        tools: mpsc::UnboundedSender<(String, BoundCall)>,
+    }
+
+    impl Model for Ports {
+        fn generate(&self, input: RoundInput, sink: FrameSink) -> Handle {
+            self.requests.send((input, sink)).unwrap();
+            Handle::spawn(|stop| async move { stop.cancelled().await })
+        }
+    }
+
+    #[async_trait]
+    impl Output for Ports {
+        async fn send(&self, view: &View, _: u64, _: String) -> PortResult<Receipt> {
+            Ok(Receipt::applied(&view.origin_id, view.revision))
+        }
+    }
+
+    #[async_trait]
+    impl Tools for Ports {
+        async fn refresh(&self, _: &str, _: &str) -> PortResult<HashMap<String, Policy>> {
+            let policy = Policy {
+                window_eligible: true,
+                progress_allowed: true,
+                ..Default::default()
+            };
+            Ok(HashMap::from([("local".into(), policy)]))
+        }
+
+        fn execute(&self, exec: Execution, bound: BoundCall) -> Handle {
+            self.tools.send((exec.call.call_id, bound)).unwrap();
+            Handle::spawn(|stop| async move { stop.cancelled().await })
+        }
+    }
+
+    fn definition(extend_ms: u64) -> Definition {
+        Definition {
+            agent_id: "agent".into(),
+            role: "SA".into(),
+            config_json: serde_json::json!({
+                "mergeJudgmentEnabled": true, "mergeWaitMs": 4000,
+                "mergeWindowExtendMs": extend_ms, "roundMs": 7000
+            })
+            .to_string(),
+            pre: vec![],
+            race: vec![],
+        }
+    }
+
+    struct Scenario {
+        agent: Agent,
+        session: Session,
+        requests: mpsc::UnboundedReceiver<(RoundInput, FrameSink)>,
+        tools: mpsc::UnboundedReceiver<(String, BoundCall)>,
+        receipts: Vec<RequestReceipt>,
+    }
+
+    impl Scenario {
+        async fn new() -> Self {
+            let (tx, requests) = mpsc::unbounded_channel();
+            let (tools_tx, tools) = mpsc::unbounded_channel();
+            let ports = Arc::new(Ports {
+                requests: tx,
+                tools: tools_tx,
+            });
+            let mut bindings = Bindings::new(ports.clone(), ports.clone());
+            bindings.executors.insert("local".into(), ports);
+            let agent = Agent::start(
+                definition(2000),
+                bindings,
+                ReceiptBoundary::AfterFollowUps,
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                agent.refresh_capabilities("tenant", "local").await.status,
+                "APPLIED"
+            );
+            let scope = Scope {
+                tenant_id: "tenant".into(),
+                agent_id: "agent".into(),
+                device_id: "device".into(),
+                session_id: "session".into(),
+            };
+            let session = agent.open_session(scope, Attributes::new()).await.unwrap();
+            Self {
+                agent,
+                session,
+                requests,
+                tools,
+                receipts: vec![],
+            }
+        }
+
+        fn reconfigure(&self, extend_ms: u64) {
+            assert_eq!(
+                self.agent.reload_definition(definition(extend_ms)).version,
+                2
+            );
+            // 正式重载只影响新会话。与 Java WindowTest 一样，单独向原邮箱注入新版本。
+            let config = self.agent.0.lock().config.clone();
+            assert!(self
+                .session
+                .slot
+                .mailbox
+                .post(LoopEvent::Reconfigured(config)));
+        }
+
+        async fn user(&mut self, id: &str, version: u64) -> FrameSink {
+            let receipt = self.session.submit(Input {
+                input_id: id.into(),
+                text: id.into(),
+                reply_to: None,
+                remaining: Duration::from_secs(60),
+                attributes: Attributes::from([(Input::REJOIN_TOOL.into(), "local".into())]),
+            });
+            self.receipts.push(receipt);
+            let (request, sink) = self.next_request().await;
+            assert_eq!(request.view.origin_id, id);
+            assert_eq!(request.view.definition_version, version);
+            sink
+        }
+
+        async fn next_request(&mut self) -> (RoundInput, FrameSink) {
+            tokio::time::timeout(Duration::from_secs(10), self.requests.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        async fn complete_tool(&mut self, id: &str) {
+            let (call, bound) = self.tools.recv().await.unwrap();
+            assert_eq!(call, id);
+            let report = Report {
+                evidence: SendEvidence::Sent,
+                ..Report::new(ReportKind::Completed, "done", id)
+            };
+            assert_eq!(bound.report(report).status, "ACCEPTED");
+        }
+
+        async fn results(&mut self, ids: &[&str], version: u64) -> FrameSink {
+            let (request, sink) = self.next_request().await;
+            assert_eq!(request.view.source, "T");
+            assert_eq!(request.view.definition_version, version);
+            assert_eq!(
+                request
+                    .input
+                    .iter()
+                    .map(|m| m.call_id.as_deref().unwrap())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            sink
+        }
+
+        async fn unspoken_batch() -> Self {
+            let mut s = Self::new().await;
+            plan(s.user("u1", 1).await, "first");
+            s.complete_tool("first").await;
+            s.results(&["first"], 1).await;
+            s
+        }
+
+        async fn assert_history(self, expected: &str) {
+            for receipt in &self.receipts {
+                assert_eq!(receipt.completed().await.status, "COMMITTED");
+            }
+            let rows = self.session.history().await;
+            let roles: String = rows.iter().map(|m| m.role.as_str()).collect();
+            assert_eq!(roles, expected);
+            assert!(self.tools.is_empty());
+            self.agent.stop("CANCEL").await;
+        }
+    }
+
+    fn plan(sink: FrameSink, id: &str) {
+        let call = Call {
+            call_id: id.into(),
+            name: "local".into(),
+            arguments_json: "{}".into(),
+        };
+        finish(
+            sink,
+            Answer {
+                calls: vec![call],
+                ..Default::default()
+            },
+        );
+    }
+
+    fn finish(sink: FrameSink, answer: Answer) {
+        let frame = Frame {
+            seq: 1,
+            final_answer: Some(answer),
+            ..Default::default()
+        };
+        assert_eq!(sink.accept(frame).status, "ACCEPTED");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_window_keeps_restored_batch_from_prior_version_separate() {
+        let mut s = Scenario::unspoken_batch().await;
+        s.reconfigure(2000);
+        plan(s.user("u2", 2).await, "second");
+        s.complete_tool("second").await;
+        finish(s.results(&["first"], 1).await, Answer::default());
+        finish(s.results(&["second"], 2).await, Answer::default());
+        s.assert_history("UAUATATA").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejoin_uses_window_and_extension_pinned_at_input() {
+        let mut s = Scenario::unspoken_batch().await;
+        let second = s.user("u2", 1).await;
+        // 原始 7 秒预算覆盖 4 + 2 秒，但无法覆盖新版的 4 + 5 秒。
+        s.reconfigure(5000);
+        plan(second, "second");
+        s.complete_tool("second").await;
+        finish(s.results(&["first", "second"], 1).await, Answer::default());
+        s.assert_history("UAUATTA").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overlapping_versions_extend_and_close_independently() {
+        let mut s = Scenario::new().await;
+        let start = tokio::time::Instant::now();
+        plan(s.user("u1", 1).await, "first");
+        let (first, _held_first) = s.tools.recv().await.unwrap();
+        assert_eq!(first, "first");
+        s.reconfigure(5000);
+        plan(s.user("u2", 2).await, "second");
+        let (second, _held_second) = s.tools.recv().await.unwrap();
+        assert_eq!(second, "second");
+
+        // 两组均未返回，虚拟时钟分别推进到各自的占位结算时间。
+        let first = s.results(&["first"], 1).await;
+        assert_eq!(start.elapsed().as_secs(), 6);
+        finish(first, Answer::default());
+        s.results(&["second"], 2).await;
+        assert_eq!(start.elapsed().as_secs(), 9);
+        s.agent.stop("CANCEL").await;
+    }
+}

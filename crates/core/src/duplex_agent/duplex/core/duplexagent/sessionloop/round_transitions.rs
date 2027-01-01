@@ -68,7 +68,10 @@ impl AsyncReactLoop {
         }
         self.effects
             .push(Effect::Invoke(arrival.event.input_id.clone()));
-        let key = self.state.inputs.add_user(arrival);
+        let key = self
+            .state
+            .inputs
+            .add_user(arrival, self.state.config.clone());
         self.state.deadlines.set(Kind::Input, &key, deadline);
     }
 
@@ -190,7 +193,7 @@ impl AsyncReactLoop {
             .iter()
             .filter_map(|id| self.state.calls.get(id))
             .filter(|call| call.pending.is_some());
-        let owner = if self.state.config.merge_bind_latest_input {
+        let owner = if input.config.merge_bind_latest_input {
             pending.next_back()
         } else {
             pending.next()
