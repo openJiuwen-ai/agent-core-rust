@@ -12,10 +12,19 @@ pub(super) enum Phase {
     WaitModel,
     Running,
     Finalizing,
+    Archiving,
     Ended,
 }
 
+pub(super) struct Proposal {
+    pub(super) key: Arc<ArchiveKey>,
+    pub(super) original: Answer,
+    pub(super) interrupted: bool,
+    pub(super) notify_interruption: bool,
+}
+
 pub(super) struct RoundState {
+    pub(super) proposal: Option<Proposal>,
     pub(super) commit: String,
     pub(super) input: PendingInput,
     pub(super) catalog: Arc<Catalog>,
@@ -57,6 +66,7 @@ impl RoundState {
         stage_deadline: Time,
     ) -> Self {
         Self {
+            proposal: None,
             commit,
             input,
             catalog,

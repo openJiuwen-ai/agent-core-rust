@@ -11,7 +11,7 @@ The base package is `com.openjiuwen.core`. The `api.session`, `sessionloop` and 
 | SDK consumer | Java entry points | Behavior |
 | --- | --- | --- |
 | Registration, models and tools | `api.session.SessionApi`, `DuplexReActAgent.forSessions`, `sessionloop.SessionEngine.start` | Bind models, output, hooks, matchers, executors and replies using `Definition` and `Bindings` |
-| Context and persistence | `SessionEngine.context`, `SessionApi.Session.AsyncContextEngine` | Load a snapshot per generation, read model and matcher windows, persist and look up receipts by commit |
+| Context and persistence | `SessionEngine.context` / `contextWithArchive`, `SessionApi.Session.AsyncContextEngine` | Load a snapshot per generation, read model and matcher windows, persist and look up receipts by commit |
 | Delegation | `sessionadapter.A2aCallAdapter`, `A2aIngressAdapter`, `A2aRpcHandler`, `A2aRpcRequest`, `A2aRpcSend`, `A2aRpcPublisher` | Parse routes and requests, bind tasks by affinity, publish progress and terminal results, query and cancel |
 | Discovery and execution | `sessionadapter.McpCallAdapter`, `McpCatalog`, `McpToolDescriptor`, `McpPayload`, `McpResult` | Negotiate protocol versions, verify catalog versions, prepare arguments, poll tasks and decode results |
 | Host HTTP and stream callbacks | `sessionadapter.RpcTransport`, `RpcCallbacks`, `RpcHttpResponse`, `McpHttp`, `A2aHttp`, `A2aHttpRequest`, `foundation.tool.mcp.client.McpHttpWire` | Use native HTTP or supply a host transport with synchronous responses, chunk callbacks and cancellation |
@@ -42,10 +42,11 @@ Seven-argument `SessionApi.Bindings` defaults to `ReceiptBoundary.COMMIT`. U2 ma
 
 In `Definition.configJson`, `historyLoadTimeoutMs` defaults to 2000 ms. To continue when a required matcher times out, register it in PRE and set, for example, `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`. Explicit denial and callback errors still block execution. See the [Rust session contract](../../core/duplexagent/duplexagent.md).
 
-### Stage ports
+### Stage ports and asynchronous archiving
 
 - Implement `SessionApi.StageHookProvider` or `StageToolProvider` on an existing hook or tool executor. Each instance binds once. The engine dispatches a stage only once. `HookContext` carries scope, generation, liveness and payload. `metadataKeys()` accepts only editable business keys. `rail.request.*` is included by default.
 - `StageTools.afterToolCall` buffers ordered side effects per projection. `confirm` applies only the approved projection, `revoke` withdraws its grant, and `releaseGroup` frees temporary bindings on group retirement.
+- `SessionEngine.contextWithArchive(load, read, prepare, persist, lookup)` prepares an entire segment outside the mailbox. `ArchiveResult` must preserve the request key, message identities, order and reserved metadata. On timeout or failure, a live round falls back to the whole original draft. `Snapshot.withSegment` derives a new snapshot and preserves prior history. Custom `SessionApi.ArchiveEngine` implementations must keep the prior prefix, publish the approved segment atomically in `publishPrepared` and schedule persistence only once per write.
 
 ## Sessions and receipts
 

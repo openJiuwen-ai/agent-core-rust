@@ -3,6 +3,7 @@
 
 use super::{
     super::session_api::*,
+    archive_context_engine::{Approval, ArchiveTask},
     call_state::CallState,
     commit_draft::{CommitDraft, Conflict},
     context_engine::ContextEngine,
@@ -12,7 +13,7 @@ use super::{
     merge_window::{MergeWindow, Missing},
     pending_input::PendingInput,
     preemption::{self, Disposition},
-    round_state::{Phase, RoundState},
+    round_state::{Phase, Proposal, RoundState},
     session_state::SessionState,
     settlement::{self, Release},
     tool_group::ToolGroup,
@@ -38,6 +39,7 @@ pub(super) struct AsyncReactLoop {
     now: Time,
     seq: u64,
     next_projection: u64,
+    next_proposal: u64,
 }
 
 impl AsyncReactLoop {
@@ -56,6 +58,7 @@ impl AsyncReactLoop {
             now: 0,
             seq: 0,
             next_projection: 0,
+            next_proposal: 0,
         }
     }
 
@@ -238,7 +241,7 @@ impl AsyncReactLoop {
             }
             #[cfg(test)]
             History(reply) => {
-                let _ = reply.send(self.state.snapshot.history.clone());
+                let _ = reply.send(self.state.snapshot.history.clone().into());
             }
             Input(input) => self.arrival(input),
             Cancel(req, target, reason) => {
@@ -287,6 +290,7 @@ impl AsyncReactLoop {
             Stopped(p) => self.on_stopped(p),
             Reported(call, report, digest) => self.record(call, report, digest),
             Projected(projection) => self.projected(projection),
+            Archived(key, result) => self.with_active(|this, r| this.archived(r, &key, result)),
             Sent(target, epoch, seq, status) => self.on_sent(&target, epoch, seq, status),
             Persisted(commit, revision, confirmed) => {
                 self.on_persisted(&commit, revision, confirmed)
@@ -576,6 +580,9 @@ impl AsyncReactLoop {
     }
 
     fn challenge(&mut self, r: &mut RoundState) {
+        if r.phase == Phase::Archiving {
+            return;
+        }
         if !self.state.inputs.has_challenger(&r.input.key) {
             if r.protect_until.take().is_some() {
                 self.state.deadlines.remove(Kind::Protect, "protect");
@@ -611,6 +618,10 @@ impl AsyncReactLoop {
     fn interrupt(&mut self, r: &mut RoundState, reason: &str, by_user: bool) {
         self.diagnostics
             .record(&mut self.effects, "INTERRUPT", || Trace::round(r, reason));
+        if r.phase == Phase::Archiving {
+            self.fail(r, "CANCELLED", reason);
+            return;
+        }
         r.interrupted_by = reason.into();
         match preemption::interruption(r.user(), r.output.cursor > 0, by_user) {
             Disposition::Truncate => {
@@ -635,29 +646,104 @@ impl AsyncReactLoop {
         self.state.deadlines.remove(Kind::Protect, "protect");
         self.state.deadlines.remove(Kind::Round, "active");
         r.authority.revoked.cancel();
-        if r.phase == Phase::Finalizing && !self.state.commits.contains_key(&r.commit) {
+        r.proposal = None;
+        if matches!(r.phase, Phase::Finalizing | Phase::Archiving)
+            && !self.state.commits.contains_key(&r.commit)
+        {
             self.effects.push(Effect::ReleaseGroup(r.commit.clone()));
         }
         r.phase = Phase::Ended;
     }
 
+    fn request_archive(
+        &mut self,
+        r: &mut RoundState,
+        draft: CommitDraft,
+        interrupted: bool,
+        notify_interruption: bool,
+    ) {
+        if self.now >= r.input.deadline {
+            return self.fail(r, "FAILED", "ROUND_TIMEOUT");
+        }
+        self.clear_candidates(r);
+        self.state.deadlines.remove(Kind::Protect, "protect");
+        r.protect_until = None;
+        self.next_proposal += 1;
+        let key = Arc::new(ArchiveKey {
+            scope: r.view.scope.clone(),
+            generation: r.view.generation,
+            epoch: r.view.epoch,
+            commit_id: r.commit.clone(),
+            base_revision: r.view.revision,
+            proposal: self.next_proposal,
+            definition_version: r.view.definition_version,
+        });
+        r.proposal = Some(Proposal {
+            key: key.clone(),
+            original: draft.answer,
+            interrupted,
+            notify_interruption,
+        });
+        r.phase = Phase::Archiving;
+        r.stage_deadline = r
+            .input
+            .deadline
+            .min(after(self.now, self.state.config.after_ms));
+        self.effects.push(Effect::Archive(Box::new(ArchiveTask {
+            key,
+            draft: draft.write,
+            origin: r.view.clone(),
+            authority: r.begin(),
+        })));
+    }
+
+    fn archived(&mut self, r: &mut RoundState, key: &ArchiveKey, result: Approval) {
+        let Some(proposal) = &r.proposal else { return };
+        if *proposal.key != *key || r.authority.revoked.is_cancelled() {
+            return;
+        }
+        r.authority.revoked.cancel();
+        if self.now >= r.input.deadline {
+            return self.fail(r, "FAILED", "ROUND_TIMEOUT");
+        }
+        if self.state.snapshot.revision != key.base_revision
+            || r.view.definition_version != key.definition_version
+            || self.state.inputs.get(&r.input.key).is_none()
+        {
+            return self.fail(r, "FAILED", "ARCHIVE_CONFLICT");
+        }
+        let proposal = r.proposal.take().expect("checked proposal");
+        self.publish_round(
+            r,
+            proposal.original,
+            proposal.interrupted,
+            proposal.notify_interruption,
+            Some(result),
+        );
+    }
+
     fn commit_round(&mut self, r: &mut RoundState, answer: Answer, interrupted: bool) {
-        if let Some(&(index, silent)) = self.state.commits.get(&r.commit) {
-            let row = &self.state.snapshot.history[index];
+        if r.proposal.is_some() {
+            return;
+        }
+        let notify = interrupted && !(r.phase == Phase::Finalizing && r.interrupted_by == "DENIED");
+        self.publish_round(r, answer, interrupted, notify, None);
+    }
+
+    fn publish_round(
+        &mut self,
+        r: &mut RoundState,
+        answer: Answer,
+        interrupted: bool,
+        notify_interruption: bool,
+        approval: Option<Approval>,
+    ) {
+        if let Some(receipt) = self.state.commits.get(&r.commit) {
+            let duplicate = receipt.matches(&self.state.snapshot, &answer);
             self.diagnostics.record(&mut self.effects, "REPLAY", || {
-                Trace::round(
-                    r,
-                    if silent == answer.silent
-                        && row.content == answer.text
-                        && row.calls == answer.calls
-                    {
-                        "DUPLICATE"
-                    } else {
-                        "CONFLICT"
-                    },
-                )
+                Trace::round(r, if duplicate { "DUPLICATE" } else { "CONFLICT" })
             });
-            if silent != answer.silent || row.content != answer.text || row.calls != answer.calls {
+            if !duplicate {
                 log::warn!("拒绝冲突的轮次重放");
             }
             return;
@@ -678,6 +764,20 @@ impl AsyncReactLoop {
             }
             Err(Conflict::Plan(reason)) => return self.fail(r, "FAILED", &reason),
         };
+        if let Some(result) = approval {
+            let invalid = match result {
+                Ok(rows) => (!draft.approve(rows)).then_some("INVALID"),
+                Err(reason) => Some(reason),
+            };
+            if let Some(reason) = invalid {
+                self.diagnostics
+                    .record(&mut self.effects, "ARCHIVE_FALLBACK", || {
+                        Trace::round(r, reason)
+                    });
+            }
+        } else if self.context.archive.is_some() {
+            return self.request_archive(r, draft, interrupted, notify_interruption);
+        }
         let revision = draft.write.revision;
         let Some(iterations) = self.state.iterations.checked_add(draft.increment) else {
             return self.fail(r, "FAILED", "iteration overflow");
@@ -708,7 +808,7 @@ impl AsyncReactLoop {
             answer_closed: false,
         };
         let mut intents = Vec::new();
-        if interrupted && !(r.phase == Phase::Finalizing && r.interrupted_by == "DENIED") {
+        if notify_interruption {
             let completion = Completion {
                 kind: "INTERRUPTED".into(),
                 prefix: draft.answer.text.clone(),
@@ -734,8 +834,14 @@ impl AsyncReactLoop {
         }
         // 先完成所有可能失败的校验。以下发布区间不挂起，也不调用外部异步端口。
         self.state.snapshot =
-            self.context
-                .add_messages(&self.state.snapshot, &mut draft.write, &r.view);
+            match self
+                .context
+                .add_messages(&self.state.snapshot, &mut draft.write, &r.view)
+            {
+                Ok(snapshot) => snapshot,
+                Err(_) => return self.fail(r, "FAILED", "ARCHIVE_PUBLICATION_FAILED"),
+            };
+        self.state.last_answer_blank = draft.answer.text.trim().is_empty();
         self.state.consumed.extend(draft.consumed);
         self.remove_input(&r.input);
         for d in &r.claimed {
@@ -770,7 +876,11 @@ impl AsyncReactLoop {
         );
         self.state.commits.insert(
             r.commit.clone(),
-            (self.state.snapshot.history.len() - 1, draft.answer.silent),
+            CommitReceipt::accepted(
+                self.state.snapshot.history.len() - 1,
+                &draft.answer,
+                self.context.archive.is_some(),
+            ),
         );
         let suffix = &draft.answer.text[r.output.prefix.len()..];
         if !interrupted && !draft.answer.silent && !r.progress_only && !suffix.is_empty() {
@@ -1067,7 +1177,14 @@ impl AsyncReactLoop {
                     self.close("idle");
                 }
             }
-            Kind::Round => self.with_active(|this, r| this.stage_failure(r, true)),
+            Kind::Round => self.with_active(|this, r| {
+                if let Some(proposal) = &r.proposal {
+                    let key = proposal.key.clone();
+                    this.archived(r, &key, Err("TIMEOUT"));
+                } else {
+                    this.stage_failure(r, true);
+                }
+            }),
             Kind::Protect => self.with_active(|this, r| {
                 if this.state.inputs.has_challenger(&r.input.key) {
                     this.interrupt(r, "PREEMPTED", true);

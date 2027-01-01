@@ -11,7 +11,7 @@
 | SDK 调用方 | Java 入口 | 行为 |
 | --- | --- | --- |
 | 会话注册、模型及工具 | `api.session.SessionApi`、`DuplexReActAgent.forSessions`, `sessionloop.SessionEngine.start` | 用 `Definition`、`Bindings` 绑定模型、输出、钩子、匹配器、执行器和回复端口 |
-| 上下文及持久化 | `SessionEngine.context`、`SessionApi.Session.AsyncContextEngine` | 每代独立加载快照，分别读取模型和匹配器窗口，按提交标识持久化和查询回执 |
+| 上下文及持久化 | `SessionEngine.context` / `contextWithArchive`、`SessionApi.Session.AsyncContextEngine` | 每代独立加载快照，分别读取模型和匹配器窗口，按提交标识持久化和查询回执 |
 | 远端委派 | `sessionadapter.A2aCallAdapter`、`A2aIngressAdapter`、`A2aRpcHandler`、`A2aRpcRequest`、`A2aRpcSend`、`A2aRpcPublisher` | 解析路由和请求，按连接键绑定任务，发布进度与终态，处理查询及取消 |
 | 工具发现及执行 | `sessionadapter.McpCallAdapter`、`McpCatalog`、`McpToolDescriptor`、`McpPayload`、`McpResult` | 协商协议、校验目录版本、准备实参、轮询任务及解析返回值 |
 | 宿主 HTTP 和流回调 | `sessionadapter.RpcTransport`、`RpcCallbacks`、`RpcHttpResponse`、`McpHttp`、`A2aHttp`、`A2aHttpRequest`、`foundation.tool.mcp.client.McpHttpWire` | 支持原生 HTTP、宿主同步响应、分块回调和停止操作 |
@@ -42,10 +42,11 @@ var next = session.submit(u2);
 
 `Definition.configJson` 中的 `historyLoadTimeoutMs` 默认 2000 毫秒。若允许必选匹配器自身超时后继续，可配置 `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`，并将 `guard` 注册到 PRE 阶段。显式拒绝和回调异常仍阻止执行。详见 [Rust 会话契约](../../core/duplexagent/duplexagent.md)。
 
-### 阶段端口
+### 阶段端口和异步归档
 
 - 实现 `SessionApi.StageHookProvider` 或 `StageToolProvider` 即可为已有钩子或工具执行器提供阶段接口。每个端口实例只绑定一次，同阶段不会再调用旧接口。`HookContext` 携带作用域、代次、有效期和负载。`metadataKeys()` 仅允许可编辑的业务键，`rail.request.*` 默认透传。
 - `StageTools.afterToolCall` 按投影暂存有序副作用。`confirm` 只应用本次确认的投影，`revoke` 撤销授权，`releaseGroup` 在工具组退役时释放临时绑定。
+- `SessionEngine.contextWithArchive(load, read, prepare, persist, lookup)` 在邮箱外准备完整归档段。回传的 `ArchiveResult` 必须保留请求键、消息身份、顺序和保留元数据。失败或超时时，仍有效的轮次使用完整原稿。`Snapshot.withSegment` 派生新快照，旧历史保持不变。自行实现 `SessionApi.ArchiveEngine` 时，`publishPrepared` 必须保留原历史前缀并一次发布批准的整段，每次写入只调度一次持久化。
 
 ## 会话与回执
 

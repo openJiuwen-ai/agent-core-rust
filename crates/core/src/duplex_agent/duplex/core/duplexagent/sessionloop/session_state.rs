@@ -18,7 +18,8 @@ pub(super) struct SessionState {
     pub(super) groups: IndexMap<String, ToolGroup>,
     pub(super) calls: IndexMap<String, CallState>,
     pub(super) retired: HashMap<String, CallReceipt>,
-    pub(super) commits: HashMap<String, (usize, bool)>,
+    pub(super) commits: HashMap<String, CommitReceipt>,
+    pub(super) last_answer_blank: bool,
     pub(super) consumed: HashSet<DeliveryKey>,
     pub(super) writes: HashMap<String, PendingWrite>,
     pub(super) confirmed: BTreeMap<u64, u64>,
@@ -50,6 +51,10 @@ impl SessionState {
         catalog: Arc<Catalog>,
     ) -> Self {
         Self {
+            last_answer_blank: snapshot
+                .history
+                .last()
+                .is_none_or(|m| m.content.trim().is_empty()),
             persisted: snapshot.revision,
             snapshot,
             config,

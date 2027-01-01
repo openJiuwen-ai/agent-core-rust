@@ -119,7 +119,7 @@ public final class SessionApi {
             Objects.requireNonNull(source);
             SessionApi.id(originId);
             Objects.requireNonNull(outputTarget);
-            history = List.copyOf(history);
+            history = immutableHistory(history);
             environment = Map.copyOf(environment);
         }
     }
@@ -305,13 +305,58 @@ public final class SessionApi {
         }
     }
 
+    private static List<Message> immutableHistory(List<Message> rows) {
+        // 只有本类创建的不可变列表可以复用，外部传入的集合必须防御性复制。
+        return rows instanceof HistoryRows ? rows : List.copyOf(rows);
+    }
+
+    /** 快照按不可变块共享，追加和创建分支均不改变旧视图。 */
+    private static final class HistoryRows extends AbstractList<Message> implements RandomAccess {
+        private static final int BLOCK=128;
+        private final Message[][] blocks;
+        private final int size;
+
+        HistoryRows(List<Message> prefix,List<Message> segment) {
+            int offset=prefix.size();
+            size=Math.addExact(offset,segment.size());
+            int count=size==0 ? 0 : 1+(size-1)/BLOCK;
+            blocks=new Message[count][];
+            int shared=0;
+            if (prefix instanceof HistoryRows prior) {
+                shared=offset/BLOCK;
+                System.arraycopy(prior.blocks,0,blocks,0,shared);
+            }
+            for (int i=shared;i<count;i++) {
+                int start=i*BLOCK;
+                var block=new Message[Math.min(BLOCK,size-start)];
+                for (int j=0;j<block.length;j++) {
+                    int k=start+j;
+                    block[j]=k<offset ? prefix.get(k) : segment.get(k-offset);
+                }
+                blocks[i]=block;
+            }
+        }
+
+        @Override public Message get(int index) {
+            if (index < 0 || index >= size) throw new IndexOutOfBoundsException();
+            return blocks[index/BLOCK][index%BLOCK];
+        }
+        @Override public int size() { return size; }
+    }
+
     public record Snapshot(long revision,
             List<Message> history,
             Map<String,String> references,
             Map<String,String> environment,
             boolean degraded) {
+        /** 只派生新快照，发布和持久化仍由会话负责。 */
+        public Snapshot withSegment(List<Message> segment,Map<String,String> nextReferences,Map<String,String> nextEnvironment) {
+            var rows=new HistoryRows(history,List.copyOf(segment));
+            return new Snapshot(Math.incrementExact(revision),rows,nextReferences,nextEnvironment,degraded);
+        }
+
         public Snapshot {
-            history = List.copyOf(history);
+            history = immutableHistory(history);
             references = Map.copyOf(references);
             environment = Map.copyOf(environment);
         }
@@ -402,6 +447,21 @@ public final class SessionApi {
         CompletionStage<Receipt> release(String reason);
         /** 只观察本代会话的终态回执，包括空闲回收，不主动请求释放。 */
         CompletionStage<Receipt> released();
+    }
+
+    public record ArchiveKey(Scope scope, long generation, long epoch, String commitId,
+                             long baseRevision, long proposal, long definitionVersion) {}
+    public record ArchiveRequest(ArchiveKey key, Write draft, View origin,
+                                 Duration remaining, BooleanSupplier live) {}
+    public record ArchiveResult(ArchiveKey key, List<Message> segment) {
+        public ArchiveResult { segment = List.copyOf(segment); }
+    }
+    public interface ArchiveEngine extends Session.AsyncContextEngine {
+        /** 在邮箱之外编辑草稿。不得在此回调中发布或持久化消息。 */
+        CompletionStage<ArchiveResult> prepareArchive(ArchiveRequest request);
+        /** 同步发布已批准的完整段，持久化仅调度一次。 */
+        Snapshot publishPrepared(Write approved, View origin, BooleanSupplier repairAllowed,
+                                 Consumer<Map<String,Receipt>> persisted);
     }
 
     @FunctionalInterface

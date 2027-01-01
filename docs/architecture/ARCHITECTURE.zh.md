@@ -52,7 +52,7 @@
 
 ### Duplex 的源文件和模块归属
 
-[Java 与 Rust 源文件清单](duplex-java-rust.csv)覆盖 Java 工程 `openjiuwen_extension/` 的 159 个双工相关主源码文件。`duplex` 有 50 个，`foundation` 有 36 个，`protocol` 有 73 个。每行指定一个独立的 Rust 主实现，辅助模块和 JNI 桥另列。文件对应关系用于定位代码，语义由跨内核测试验证。
+[Java 与 Rust 源文件清单](duplex-java-rust.csv)覆盖 Java 工程 `openjiuwen_extension/` 的 161 个双工相关主源码文件。`duplex` 有 52 个，`foundation` 有 36 个，`protocol` 有 73 个。每行指定一个独立的 Rust 主实现，辅助模块和 JNI 桥另列。文件对应关系用于定位代码，语义由跨内核测试验证。
 
 - `duplex_agent/duplex/` 和 `duplex_agent/protocol/*/duplexagent/sessionadapter/` 属于第 4 层 `duplexagent`。会话循环仅使用本代快照，通过端口接收宿主能力。会话适配器要求 `duplex_core`，MCP 另需 `tools-mcp`，A2A 另需 `a2a_remote`，不能直接引用 `a2a` 或 `runner`。
 - `sessionloop/async_react_loop.rs` 保留唯一的 `step` 入口，负责事件分发、冻结、提交和调度。同目录的 `round_transitions.rs` 处理输入、模型仲裁、输出和持久化确认，`tool_transitions.rs` 处理工具结果、批次和委派回复。三者在同一步内同步修改同一份会话状态，按顺序记录副作用，由执行器调用外部端口。

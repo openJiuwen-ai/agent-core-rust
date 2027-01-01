@@ -234,3 +234,36 @@ pub(super) struct CallReceipt {
 
 // 只保留带长度边界的投递证据，避免已结束的任务长期占用大块正文。
 pub(super) type ReportDigest = [u64; 4];
+
+// 归档可重写答复正文，重放时应比对原始答复。摘要仅在本进程内使用，不进入检查点。
+pub(super) struct CommitReceipt {
+    index: usize,
+    silent: bool,
+    original: Option<ReportDigest>,
+}
+
+impl CommitReceipt {
+    pub(super) fn accepted(index: usize, answer: &Answer, archive: bool) -> Self {
+        Self {
+            index,
+            silent: answer.silent,
+            original: archive.then(|| Self::digest(answer)),
+        }
+    }
+    fn digest(answer: &Answer) -> ReportDigest {
+        use std::{
+            hash::{BuildHasher, RandomState},
+            sync::OnceLock,
+        };
+        static KEYS: OnceLock<[RandomState; 4]> = OnceLock::new();
+        let keys = KEYS.get_or_init(|| std::array::from_fn(|_| RandomState::new()));
+        std::array::from_fn(|i| keys[i].hash_one((&answer.text, answer.silent, &answer.calls)))
+    }
+    pub(super) fn matches(&self, snapshot: &Snapshot, answer: &Answer) -> bool {
+        if let Some(digest) = self.original {
+            return digest == Self::digest(answer);
+        }
+        let row = &snapshot.history[self.index];
+        self.silent == answer.silent && row.content == answer.text && row.calls == answer.calls
+    }
+}

@@ -716,6 +716,65 @@ class SessionEngineTest {
         }
     }
 
+    private static Model speak(String text) {
+        return (round, sink) -> {
+            sink.accept(new Frame(1, "", false, Optional.of(new Answer(text, List.of(), false))));
+            return handle(reason -> {}, completedStage(applied("model", 0)));
+        };
+    }
+
+    private static ArchiveResult editArchive(ArchiveRequest request, boolean valid) {
+        var rows = new ArrayList<Message>();
+        for (var m : request.draft().segment()) {
+            String meta = valid || m.role().equals("U") ? "{}" : "{\"version\":9}";
+            rows.add(new Message(m.id(), m.role(), "saved-" + m.role(), m.calls(), m.callId(), m.deliveryId(),
+                    m.version(), m.incomplete(), m.preparedText(), m.progress(), meta));
+        }
+        return new ArchiveResult(request.key(), rows);
+    }
+
+    @Test void asyncArchiveChangesOnlyStoredRowsAndInvalidEditFallsBackAtomically() throws Exception {
+        var test = new Harness();
+        var proposals = new LinkedBlockingQueue<ArchiveRequest>();
+        var ports = new Bindings(test, (scope, generation) -> SessionEngine.contextWithArchive(
+                min -> completedStage(new Snapshot(0, List.of(), Map.of(), Map.of(), false)),
+                (round, use) -> completedStage(Stream.concat(round.view().history().stream(), round.input().stream()).toList()),
+                request -> {
+                    proposals.add(request);
+                    return completedStage(editArchive(request, request.key().proposal() == 1));
+                }, write -> {
+                    test.writes.add(write);
+                    var receipts = new HashMap<String, Receipt>();
+                    write.parts().keySet().forEach(key -> receipts.put(key, applied(key, write.revision())));
+                    return completedStage(receipts);
+                }, commit -> completedStage(Map.of())), test, speak("heard"), Map.of(), Map.of(), Optional.empty());
+        var agent = SessionEngine.start(DEFINITION, ports);
+        try {
+            var session = await(agent.openSession(SCOPE, Map.of()));
+            for (int i = 1; i <= 2; i++) {
+                assertEquals("COMMITTED", await(session.submit(input("user" + i)).completed()).status());
+                var request = proposals.poll(2, TimeUnit.SECONDS);
+                var write = test.writes.poll(2, TimeUnit.SECONDS);
+                assertNotNull(write);
+                assertNotNull(request);
+                assertFalse(request.live().getAsBoolean());
+                assertEquals(i, request.key().proposal());
+                assertEquals(i - 1, request.key().baseRevision());
+                assertEquals(write.commitId(), request.key().commitId());
+                assertEquals("heard", test.sent.poll(2, TimeUnit.SECONDS));
+                if (i == 1) {
+                    assertEquals(List.of("saved-U", "saved-A"), write.segment().stream().map(Message::content).toList());
+                    assertEquals("saved-U", write.parts().get("history/user1"));
+                } else {
+                    assertEquals(request.draft(), write);
+                    assertEquals("saved-U", request.origin().history().getFirst().content());
+                }
+            }
+        } finally {
+            await(agent.stop("CANCEL"));
+        }
+    }
+
     private static Report report(ReportKind kind, String id, boolean answerable) {
         return new Report(kind, id, 1, "{}", Optional.empty(), Optional.empty(), Optional.empty(),
                 SendEvidence.SENT, answerable, false);

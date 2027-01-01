@@ -13,7 +13,7 @@ import static com.openjiuwen.jni.JniSession.read;
 import static java.util.concurrent.CompletableFuture.completedStage;
 
 /** 每一代上下文绑定一组存储回调。会话内的归档顺序、超时和修复均由 Rust 决定。 */
-final class ContextPorts implements Session.AsyncContextEngine {
+class ContextPorts implements Session.AsyncContextEngine {
     private final LongFunction<CompletionStage<Snapshot>> load;
     private final BiFunction<RoundInput,String,CompletionStage<List<Message>>> readWindow;
     private final BiFunction<Write,View,Write> process;
@@ -74,6 +74,36 @@ final class ContextPorts implements Session.AsyncContextEngine {
         return completedStage(null);
     }
 
+    static final class Archiving extends ContextPorts implements ArchiveEngine {
+        private final Function<ArchiveRequest,CompletionStage<ArchiveResult>> prepare;
+
+        Archiving(LongFunction<CompletionStage<Snapshot>> load,
+                  BiFunction<RoundInput,String,CompletionStage<List<Message>>> read,
+                  Function<ArchiveRequest,CompletionStage<ArchiveResult>> prepare,
+                  Function<Write,CompletionStage<Map<String,Receipt>>> persist,
+                  Function<String,CompletionStage<Map<String,Receipt>>> lookup) {
+            super(load, read, (write, origin) -> write, persist, lookup);
+            this.prepare = Objects.requireNonNull(prepare);
+        }
+
+        @Override public CompletionStage<ArchiveResult> prepareArchive(ArchiveRequest request) {
+            if (!request.live().getAsBoolean()) throw new CancellationException("stale archive");
+            return prepare.apply(request);
+        }
+
+        @Override public Snapshot addMessages(Write write, View origin, BooleanSupplier repair,
+                                                Consumer<Map<String,Receipt>> persisted) {
+            throw new IllegalStateException("archive approval required");
+        }
+
+        @Override public Snapshot publishPrepared(Write approved, View origin, BooleanSupplier repair,
+                                                   Consumer<Map<String,Receipt>> persisted) {
+            return super.addMessages(approved, origin, repair, persisted);
+        }
+    }
+
+    private record Loaded(Snapshot snapshot, boolean archive, boolean custom) {}
+
     /** 自定义引擎在 addMessages 内自行发起持久化，回执须沿用同一个提交编号。 */
     static final class Binding {
         private final Session.AsyncContextEngine context;
@@ -86,7 +116,18 @@ final class ContextPorts implements Session.AsyncContextEngine {
                 throw new IllegalStateException("shared context engine");
         }
 
-        CompletionStage<?> call(String op, JsonObject data) {
+        CompletionStage<?> load(long minimum) {
+            return context.load(minimum).thenApply(snapshot ->
+                    new Loaded(snapshot, context instanceof ArchiveEngine, !(context instanceof ContextPorts)));
+        }
+
+        CompletionStage<?> call(String op, JsonObject data, BooleanSupplier live) {
+            if ("archive".equals(op)) {
+                var request = new ArchiveRequest(read(data, "key", ArchiveKey.class), read(data, "draft", Write.class),
+                        read(data, "origin", View.class), read(data, "remaining", java.time.Duration.class), live);
+                return ((ArchiveEngine) context).prepareArchive(request);
+            }
+            if ("publish".equals(op)) return processWrite(data, true);
             if ("window".equals(op))
                 return context.getContextWindow(read(data, "round", RoundInput.class), data.get("use").getAsString());
             if (context instanceof ContextPorts ports) {
@@ -98,7 +139,7 @@ final class ContextPorts implements Session.AsyncContextEngine {
                     default -> throw new IllegalArgumentException(op);
                 };
             }
-            return "process".equals(op) ? processWrite(data) : pendingReceipts(op, data);
+            return "process".equals(op) ? processWrite(data, false) : pendingReceipts(op, data);
         }
 
         private CompletionStage<Map<String,Receipt>> pendingReceipts(String op, JsonObject data) {
@@ -109,16 +150,22 @@ final class ContextPorts implements Session.AsyncContextEngine {
             return receipts.whenComplete((result, error) -> pending.remove(commit, receipts));
         }
 
-        private CompletionStage<List<Message>> processWrite(JsonObject data) {
+        private CompletionStage<?> processWrite(JsonObject data, boolean approved) {
             var write = read(data, "write", Write.class);
             var receipts = new CompletableFuture<Map<String,Receipt>>();
             pending.put(write.commitId(), receipts);
             try {
-                var after = context.addMessages(write, read(data, "origin", View.class),
-                        this::repairAllowed, receipts::complete);
+                var origin = read(data, "origin", View.class);
+                if (approved) {
+                    var result = ((ArchiveEngine) context).publishPrepared(write, origin,
+                            this::repairAllowed, receipts::complete);
+                    return completedStage(result);
+                }
+                var after = context.addMessages(write, origin, this::repairAllowed, receipts::complete);
                 var history = after.history();
                 return completedStage(history.subList(history.size() - write.segment().size(), history.size()));
             } catch (Throwable error) {
+                if (approved) pending.remove(write.commitId(), receipts);
                 receipts.completeExceptionally(error);
                 throw error;
             }

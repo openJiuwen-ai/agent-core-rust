@@ -11,6 +11,7 @@ use std::{
 };
 mod architecture_guard;
 mod architecture_test;
+mod archive_test;
 mod arrival_facts_test;
 mod binding_test;
 mod call_path_probe;
@@ -26,6 +27,7 @@ mod delegation_test;
 mod delivery_identity_test;
 mod domain_scenario;
 mod freeze_test;
+mod history_sharing_test;
 mod internal_stop_test;
 mod iteration_test;
 mod lifecycle_notification_test;

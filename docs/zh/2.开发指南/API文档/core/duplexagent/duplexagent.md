@@ -103,10 +103,12 @@ SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期�
 - `historyLoadTimeoutMs` 是每代会话加载初始历史的独立时限，取正整数，默认 2000 毫秒，原为固定 30000 毫秒。慢存储可显式增大该值。超时会令本次打开失败，后续可重新打开。
 - `passOnMatcherTimeout` 默认为空数组。元素必须是 `requiredMatchers` 中不重复的名称，不能同时出现在 `stopOnError` 中。只有所列匹配器自身超时且轮次仍有预算时才按未命中继续。显式拒绝、回调异常和整轮超时均不放行。
 
-### 阶段回调
+### 阶段回调与归档
 
 - `Hooks::stage_hooks` 和 `Tools::stage_tools` 可分别返回 `StageHooks` 和 `StageTools`。引擎在装配时按端口实例解析一次，同一工具执行器的多个注册名共享绑定。默认沿用旧接口。启用阶段回调后，同一阶段只执行一次。
 - `HookContext` 提供作用域、代次、有效期和本次负载。请求元数据只透传 `rail.request.*` 及 `Hooks::metadata_keys` 显式允许的可编辑属性，保留键会导致装配失败。业务副作用按投影 ID 暂存，确认时才生效。撤销只移除对应投影，工具组退役时调用 `release_group` 清理临时绑定。
+- `Context::archive_engine` 可返回 `ArchiveEngine`。`prepare_archive` 在邮箱外异步处理整段用户或工具输入及回答。必须原样返回归档键，保持消息顺序、身份及保留元数据。超时、失败或无效改写会回退到整段原稿，失效轮次的迟到结果会被丢弃。自管快照的 `publish_prepared` 须同步保留原历史前缀并追加完整批准段。发布失败会阻止新工具派发。
+- `Snapshot::with_segment` 只派生新快照。`Snapshot.history` 与 `View.history` 的 Rust 类型从 `Arc<[Message]>` 调整为 `session::SnapshotRows`。构造时可用 `.into()` 转换。克隆和追加共享不可变历史，迭代及序列化无需展开为连续切片，JSON 仍是数组。
 - `Agent::reload_definition` 拒绝更换智能体 ID 或在 SA 与 DA 间切换。同一代输入重试复用原回执，完成后只保留幂等回执至会话释放。正的输入预算按整毫秒向下取整，最少 1 毫秒。
 
 ## 本地示例

@@ -68,6 +68,7 @@ pub(super) enum Effect {
     Transmit(SendFrame, Time),
     WithdrawOutput(String),
     End(Arc<View>, String),
+    Archive(Box<super::archive_context_engine::ArchiveTask>),
     Persist(Write, tokio_util::sync::CancellationToken),
 }
 

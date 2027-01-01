@@ -69,10 +69,10 @@ final class SessionPorts implements JniSession.Port {
                 var binding = new ContextPorts.Binding(context);
                 if (contexts.putIfAbsent(generation, binding) != null)
                     throw new IllegalStateException("duplicate context");
-                yield context.load(data.get("minimum").getAsLong());
+                yield binding.load(data.get("minimum").getAsLong());
             }
-            case "window", "process", "persist", "lookup" ->
-                    contexts.get(data.get("generation").getAsLong()).call(op, data);
+            case "window", "archive", "publish", "process", "persist", "lookup" ->
+                    contexts.get(data.get("generation").getAsLong()).call(op, data, live);
             case "close" -> {
                 var binding = contexts.remove(data.get("generation").getAsLong());
                 yield binding == null ? completedStage(null) : binding.close();

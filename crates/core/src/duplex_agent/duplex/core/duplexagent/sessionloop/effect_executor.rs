@@ -332,6 +332,19 @@ impl Ports {
             Effect::End(view, reason) => {
                 let _ = self.ports.raw.output.end(&view, &reason).await;
             }
+            Effect::Archive(task) => {
+                let Some(port) = &self.context.archive else {
+                    return;
+                };
+                let result = tokio::select! {
+                    biased;
+                    _ = task.authority.revoked.cancelled() => return,
+                    result = task.prepare(port.as_ref(),self.clock) => result,
+                };
+                if task.authority.valid(self.clock.now()) {
+                    self.mailbox.post(LoopEvent::Archived(task.key, result));
+                }
+            }
             Effect::Persist(write, sealed) => {
                 let commit = write.commit_id.clone();
                 let revision = write.revision;

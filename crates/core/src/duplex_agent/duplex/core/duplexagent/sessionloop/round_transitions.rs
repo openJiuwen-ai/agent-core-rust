@@ -75,7 +75,7 @@ impl AsyncReactLoop {
     fn awaiting_tool_answer(&self) -> bool {
         self.state.snapshot.history.last().is_some_and(|m| {
             m.role == "A"
-                && m.content.trim().is_empty()
+                && self.state.last_answer_blank
                 && m.calls
                     .iter()
                     .filter_map(|p| self.state.calls.get(&p.call_id))
@@ -735,7 +735,7 @@ impl AsyncReactLoop {
             Phase::WaitModel => self.failure(r, "CAPACITY_FAILED", retryable),
             Phase::Running => self.model_failed(r, "MODEL_FAILED", retryable),
             Phase::Finalizing => self.failure(r, "FINALIZE_FAILED", retryable),
-            Phase::Ended => {}
+            Phase::Archiving | Phase::Ended => {}
         }
     }
 
@@ -816,6 +816,10 @@ impl AsyncReactLoop {
         self.remove_input(&r.input);
         if r.user() && r.input.reply.is_none() {
             self.respond(&r.view.origin_id, status, reason);
+            if r.phase == Phase::Archiving && r.output.cursor > 0 {
+                self.effects
+                    .push(Effect::End(r.view.clone(), reason.into()));
+            }
         }
         if !r.user() {
             self.record_failure(r.view.environment.get("inputId"), reason);

@@ -61,6 +61,7 @@ pub(super) enum LoopEvent {
     Finished(u64, Answer),
     Reported(Arc<Invocation>, Report, ReportDigest),
     Projected(Projected),
+    Archived(Arc<ArchiveKey>, super::archive_context_engine::Approval),
     Persisted(String, u64, bool),
     Sent(String, u64, u64, String),
 }

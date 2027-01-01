@@ -43,6 +43,7 @@ pub(super) fn start(host: Host, args: Value) -> BridgeResult<Arc<DuplexReActAgen
             host: storage.clone(),
             scope: scope.clone(),
             generation,
+            archive: Default::default(),
         })
     });
     let boundary = field::<Option<ReceiptBoundary>>(&args, "receiptBoundary")?.unwrap_or_default();
@@ -68,18 +69,74 @@ struct Storage {
     host: Host,
     scope: Scope,
     generation: u64,
+    archive: std::sync::OnceLock<Arc<dyn ArchiveEngine>>,
+}
+
+#[derive(Deserialize)]
+struct Loaded {
+    snapshot: Snapshot,
+    archive: bool,
+    custom: bool,
+}
+
+struct JavaArchive {
+    host: Host,
+    generation: u64,
+    custom: bool,
+}
+
+#[async_trait]
+impl ArchiveEngine for JavaArchive {
+    async fn prepare_archive(&self, request: ArchiveRequest) -> PortResult<ArchiveResult> {
+        self.host
+            .call(
+                "archive",
+                json!({"generation":self.generation,"key":request.key,
+            "draft":request.draft,"origin":request.origin,"remaining":request.remaining}),
+                Some(request.live),
+            )
+            .await
+    }
+
+    fn publish_prepared(&self, write: &Write, origin: &View) -> PortResult<Option<Snapshot>> {
+        // 内建端口由 Rust 追加并修复分片。只有自管快照的 Java 端口需要同步发布。
+        if !self.custom {
+            return Ok(None);
+        }
+        self.host
+            .now(
+                "publish",
+                json!({"generation":self.generation,"write":write,"origin":origin}),
+            )
+            .map(Some)
+    }
 }
 
 #[async_trait]
 impl Context for Storage {
+    fn archive_engine(&self) -> Option<Arc<dyn ArchiveEngine>> {
+        self.archive.get().cloned()
+    }
+
     async fn load(&self, minimum: u64) -> PortResult<Snapshot> {
-        self.host
+        let loaded: Loaded = self
+            .host
             .call(
                 "load",
                 json!({"scope":self.scope,"generation":self.generation,"minimum":minimum}),
                 None,
             )
-            .await
+            .await?;
+        if loaded.archive {
+            self.archive
+                .set(Arc::new(JavaArchive {
+                    host: self.host.clone(),
+                    generation: self.generation,
+                    custom: loaded.custom,
+                }))
+                .map_err(|_| PortError::invalid("duplicate archive binding"))?;
+        }
+        Ok(loaded.snapshot)
     }
 
     async fn get_context_window(

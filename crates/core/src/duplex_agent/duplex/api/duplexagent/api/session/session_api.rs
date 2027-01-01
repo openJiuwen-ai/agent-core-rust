@@ -1,5 +1,6 @@
 //! 双工会话的不可变输入、回执和宿主端口。每个端口只接收本次操作的快照。
 
+use super::sessionloop::SnapshotRows;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
@@ -239,8 +240,7 @@ pub struct View {
     pub origin_id: String,
     pub output_target: String,
     pub segment_seq: u64,
-    #[serde(with = "history_rows")]
-    pub history: Arc<[Message]>,
+    pub history: SnapshotRows,
     pub environment: Attributes,
 }
 
@@ -279,7 +279,7 @@ impl Message {
     }
 }
 /// 模型或匹配器给出的工具调用计划。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Call {
     pub call_id: String,
@@ -512,8 +512,7 @@ impl RequestReceipt {
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     pub revision: u64,
-    #[serde(with = "history_rows")]
-    pub history: Arc<[Message]>,
+    pub history: SnapshotRows,
     pub references: Attributes,
     pub environment: Attributes,
     pub degraded: bool,
@@ -548,9 +547,61 @@ pub enum WindowUse {
     Model,
 }
 
+/// 归档提案的完整身份，不能跨会话、代、轮次或版本复用。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveKey {
+    pub scope: Scope,
+    pub generation: u64,
+    pub epoch: u64,
+    pub commit_id: String,
+    pub base_revision: u64,
+    pub proposal: u64,
+    pub definition_version: u64,
+}
+
+/// 邮箱外准备的归档草稿。不得在准备回调中发布或持久化。
+#[derive(Clone)]
+pub struct ArchiveRequest {
+    pub key: ArchiveKey,
+    pub draft: Write,
+    pub origin: View,
+    pub remaining: Duration,
+    pub live: Live,
+}
+
+/// 归档结果须保持身份、行数与顺序，允许改写正文和非保留元数据。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveResult {
+    pub key: ArchiveKey,
+    pub segment: Vec<Message>,
+}
+
+/// 可选异步归档器。会话负责校验结果、原子发布以及持久化，回调不得发起写入。
+#[async_trait]
+pub trait ArchiveEngine: Send + Sync {
+    /// 编辑一段冻结历史。超时、错误或非法结果会回退到完整原稿，轮次过期则放弃提交。
+    async fn prepare_archive(&self, request: ArchiveRequest) -> PortResult<ArchiveResult>;
+
+    /// 自管快照的外部引擎可同步发布已批准的完整段并返回新快照，禁止阻塞或重复调度存储。
+    /// 默认返回 None，由会话引擎直接追加。发布的历史须保留原前缀且与批准的内容完全一致。
+    ///
+    /// # Errors
+    /// 无法发布时应返回错误。会话不会派发本次计划的工具。
+    fn publish_prepared(&self, _approved: &Write, _origin: &View) -> PortResult<Option<Snapshot>> {
+        Ok(None)
+    }
+}
+
 /// 一代会话独占的上下文端口。历史发布由引擎串行完成，存储确认只能报告分片结果。
 #[async_trait]
 pub trait Context: Send + Sync {
+    /// 每代只解析一次。选用异步归档器后不再调用同步 process。
+    fn archive_engine(&self) -> Option<Arc<dyn ArchiveEngine>> {
+        None
+    }
+
     /// 加载历史。无法读取时返回错误，默认从空快照开始。
     async fn load(&self, _minimum_revision: u64) -> PortResult<Snapshot> {
         Ok(Snapshot::default())
@@ -1102,25 +1153,5 @@ impl Bindings {
             executors: HashMap::new(),
             replies: None,
         }
-    }
-}
-
-// 以普通数组传输历史，不要求所有裁剪档位额外开启 serde 的 rc 特性。
-mod history_rows {
-    use super::Message;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-    use std::sync::Arc;
-
-    pub(super) fn serialize<S: Serializer>(
-        rows: &[Message],
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        rows.serialize(serializer)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Arc<[Message]>, D::Error> {
-        Vec::<Message>::deserialize(deserializer).map(Arc::from)
     }
 }
