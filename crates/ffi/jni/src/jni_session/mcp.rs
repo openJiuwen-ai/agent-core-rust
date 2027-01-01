@@ -44,11 +44,42 @@ pub(super) fn start(host: Host, mut args: Value) -> BridgeResult<Handle> {
     let channel = bound(host.clone());
     let data = args["route"].take();
     let diagnostic = host.clone();
+    let control = host.clone();
+    let messages = host.clone();
     let adapter = McpCallAdapter::new(
         policies,
         move |_| route(&data, host.clone()).map_err(wire::invalid),
         wire,
     );
+    let adapter = if let Some([queued, running, resumed]) =
+        field::<Option<[String; 3]>>(&args, "statusTokens")?
+    {
+        let mut policy = McpTaskStatusMessagePolicy::new(&queued, &running, &resumed)
+            .map_err(|e| e.to_string())?;
+        if args["customTokens"] == true {
+            policy = policy.with_token_extractor(move |message| {
+                messages
+                    .now::<Option<String>>("statusToken", json!({"message":message}))
+                    .ok()
+                    .flatten()
+            });
+        }
+        adapter.with_status_messages(policy)
+    } else {
+        adapter
+    };
+    let adapter = if args["controlAuth"] == true {
+        adapter.with_control_auth(move |_| {
+            let headers = control.clone();
+            let invalidate = control.clone();
+            McpControlAuth::new(
+                move || headers.now("controlHeaders", json!({})).ok(),
+                move || invalidate.now("invalidateControl", json!({})).ok(),
+            )
+        })
+    } else {
+        adapter
+    };
     let adapter = if field(&args, "tracing")? {
         adapter.with_rpc_observer(move |stage, event| diagnostic.rpc_trace(stage, event))
     } else {

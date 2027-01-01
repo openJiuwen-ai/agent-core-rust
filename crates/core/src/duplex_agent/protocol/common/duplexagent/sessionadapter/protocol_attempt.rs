@@ -210,6 +210,7 @@ impl ProtocolAttempt {
 
     pub(super) fn bind_task(
         self: &Arc<Self>,
+        wire: Arc<dyn RpcTransport>,
         mut cancel: RpcRequest,
         ack: impl FnOnce(&Arc<Self>, Value) + Send + 'static,
     ) {
@@ -218,7 +219,7 @@ impl ProtocolAttempt {
             cancel.remaining = Duration::from_secs(3);
             let mut values = Vec::new();
             let result = attempt
-                .control(cancel, |v| {
+                .control(&wire, cancel, |v| {
                     values.push(v);
                     Ok(false)
                 })
@@ -358,19 +359,22 @@ impl ProtocolAttempt {
                 &self.request.operation_key,
             );
         }
-        self.exchange(request, business, consume).await
+        self.exchange(&self.transport, request, business, consume)
+            .await
     }
 
     pub(super) async fn control(
         self: &Arc<Self>,
+        wire: &Arc<dyn RpcTransport>,
         request: RpcRequest,
         consume: impl FnMut(Value) -> RpcResult<bool> + Send,
     ) -> RpcResult<Option<String>> {
-        self.exchange(request, false, consume).await
+        self.exchange(wire, request, false, consume).await
     }
 
     async fn exchange(
         self: &Arc<Self>,
+        wire: &Arc<dyn RpcTransport>,
         request: RpcRequest,
         business: bool,
         mut consume: impl FnMut(Value) -> RpcResult<bool> + Send,
@@ -419,8 +423,8 @@ impl ProtocolAttempt {
             Ok(complete)
         };
         let mut frames = RpcFrames::new(&mut sent, &mut accept);
-        let exchange = self.transport.exchange(request, &mut frames);
-        let result = if self.transport.requires_physical_completion() {
+        let exchange = wire.exchange(request, &mut frames);
+        let result = if wire.requires_physical_completion() {
             exchange.await
         } else {
             tokio::time::timeout(budget, exchange)

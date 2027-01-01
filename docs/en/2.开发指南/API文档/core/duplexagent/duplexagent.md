@@ -201,6 +201,8 @@ Both call adapters offer `with_rpc_observer` for request, send and receive event
 
 ### Protocol compatibility
 
+- `McpPayload::request_schema` selects a nonempty object under `_input_schema` for the current tool only. `prepare_for_tool` uses that schema for defaults and validation, falling back to the registered schema only when no override is present. A failed override validation is final.
+- `McpCallAdapter::with_status_messages` binds one `McpTaskStatusMessagePolicy` per client. `with_token_extractor` can extract queued, running and resumed tokens while preserving the original status message. `with_control_auth` binds separate `McpControlAuth` credentials for cancellation or stop. Credentials are fetched on send. `None` indicates an unavailable host. An eligible control request can retry once on an explicit HTTP 401 with no received result frames and refreshed credentials. Business calls are never replayed by this mechanism.
 - `RpcFailure` adds `kind: RpcFailureKind`. Update struct literals accordingly. `RpcFailure::new` defaults to `Unknown`. Use `RpcFailure::classified` for known local failures. A bound A2A task allows one lookup at the original endpoint after early normal EOF or a typed `TransportIo` interruption. Timeouts, cancellation, protocol errors, delivery failures and peer rejections do not trigger lookup.
 
 ## Audio input

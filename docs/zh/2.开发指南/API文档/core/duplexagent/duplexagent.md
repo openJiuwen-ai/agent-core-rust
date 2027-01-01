@@ -201,6 +201,8 @@ let stopped = agent.stop_sessions("DRAIN").await;
 
 ### 协议兼容性
 
+- `McpPayload::request_schema` 只读取 `_input_schema` 中与当前工具同名的非空对象。`prepare_for_tool` 优先按它补默认值和校验，缺失时使用注册卡。调用级校验失败不会再次套用注册卡。
+- `McpCallAdapter::with_status_messages` 为单个客户端绑定 `McpTaskStatusMessagePolicy`，可通过 `with_token_extractor` 提取排队、运行与恢复标记。回执保留原始消息。`with_control_auth` 为取消或停止请求单独绑定 `McpControlAuth`。发送时才取凭证，回调返回 `None` 表示宿主不可用。只有未收到结果帧、明确收到 HTTP 401 且凭证有效更新时，符合条件的控制请求才可重试一次。不会由此重放业务调用。
 - `RpcFailure` 新增 `kind: RpcFailureKind`，结构体字面量需补此字段。`RpcFailure::new` 默认使用 `Unknown`，已知的本地错误可用 `RpcFailure::classified`。A2A 已绑定任务在流正常提前结束或明确的 `TransportIo` 中断后可向原端点单次回查。超时、取消、协议错误、交付失败和对端拒绝不触发回查。
 
 ## 单次音频输入

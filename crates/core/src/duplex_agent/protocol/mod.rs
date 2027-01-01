@@ -27,8 +27,8 @@ pub use rpc_transport::{
 mod mcp;
 #[cfg(feature = "tools-mcp")]
 pub use mcp::{
-    McpCallAdapter, McpCatalog, McpDiscovery, McpHttp, McpPayload, McpResult, McpRoute, McpStop,
-    McpToolDescriptor,
+    McpCallAdapter, McpCatalog, McpControlAuth, McpDiscovery, McpHttp, McpPayload, McpResult,
+    McpRoute, McpStop, McpTaskStatusMessagePolicy, McpToolDescriptor,
 };
 
 #[cfg(feature = "a2a_remote")]

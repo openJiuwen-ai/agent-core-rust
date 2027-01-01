@@ -117,24 +117,28 @@ impl A2aTaskStream {
         self.task_id = id.into();
         let cancel = self.request("CancelTask", json!({"id":id}), Duration::from_secs(3));
         let expected = id.to_string();
-        self.attempt.bind_task(cancel, move |attempt, ack| {
-            let outcome = if text(&ack, "id") != expected {
-                "UNKNOWN"
-            } else {
-                match state(&ack["status"]).as_str() {
-                    "CANCELED" | "CANCELLED" => "APPLIED",
-                    "REJECTED" | "FAILED" => "REJECTED",
-                    _ => "UNKNOWN",
-                }
-            };
-            attempt.control_outcome(&format!("CANCEL_{outcome}"));
-            attempt.report(
-                ReportKind::Control,
-                json!({"cancelStatus":outcome}),
-                None,
-                false,
-            );
-        });
+        self.attempt.bind_task(
+            self.attempt.transport.clone(),
+            cancel,
+            move |attempt, ack| {
+                let outcome = if text(&ack, "id") != expected {
+                    "UNKNOWN"
+                } else {
+                    match state(&ack["status"]).as_str() {
+                        "CANCELED" | "CANCELLED" => "APPLIED",
+                        "REJECTED" | "FAILED" => "REJECTED",
+                        _ => "UNKNOWN",
+                    }
+                };
+                attempt.control_outcome(&format!("CANCEL_{outcome}"));
+                attempt.report(
+                    ReportKind::Control,
+                    json!({"cancelStatus":outcome}),
+                    None,
+                    false,
+                );
+            },
+        );
         Ok(())
     }
 

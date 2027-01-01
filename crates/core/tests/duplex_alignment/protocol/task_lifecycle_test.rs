@@ -115,3 +115,40 @@ async fn handshake_headers_custom_ttl_and_reserved_keys() {
     assert_eq!(req[2].params["name"], "server-nav");
     assert!(!req[3].headers.contains_key("Idempotency-Key"));
 }
+
+#[tokio::test]
+async fn queue_tokens_are_local_and_preserve_raw_working_status() {
+    assert!(McpTaskStatusMessagePolicy::new(" run ", "RUN", "resume").is_err());
+    assert!(McpTaskStatusMessagePolicy::new("q", "running", " ").is_err());
+    let custom = McpTaskStatusMessagePolicy::new("WAIT", "RUN", "RESUME")
+        .unwrap()
+        .with_token_extractor(|s| s.split_once(':').map(|(_, v)| v.to_owned()));
+    assert!(!custom.is_queued(None));
+    for (policy, message, kind) in [
+        (custom.clone(), "state: wait ", Control),
+        (custom, "QUEUED", Working),
+        (
+            McpTaskStatusMessagePolicy::default(),
+            "state: wait ",
+            Working,
+        ),
+        (McpTaskStatusMessagePolicy::default(), " Queued ", Control),
+    ] {
+        let task = json!({"taskId":"a","status":"working","statusMessage":message});
+        let wire = Script::new([
+            frame(task.clone()),
+            frame(json!({"taskId":"a","status":"completed"})),
+            frame(json!({"ok":true})),
+        ]);
+        let (facts, channel) = sink();
+        done(
+            mcp(wire)
+                .with_status_messages(policy)
+                .execute(execution("one"), channel),
+        )
+        .await;
+        assert_eq!(kinds(&facts), [Started, kind, Completed]);
+        let raw: Value = serde_json::from_str(&facts.lock().unwrap()[1].payload_json).unwrap();
+        assert_eq!(raw, task);
+    }
+}

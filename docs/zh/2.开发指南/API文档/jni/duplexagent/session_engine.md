@@ -54,7 +54,9 @@ var next = session.submit(u2);
 
 [SessionEngineTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionEngineTest.java) 展示了不连接外部服务的完整宿主装配和释放流程。[SessionAdapterTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionAdapterTest.java) 覆盖表达式、目录版本和委派查询。
 
-### A2A
+### MCP 与 A2A
+
+`McpPayload.requestSchema(metadata, tool)` 读取 `_input_schema` 下指定工具的非空 Schema。`McpCallAdapter` 的重载接受单客户端的 `McpTaskStatusMessagePolicy` 和控制凭证提供者 `ControlAuth`。排队标记可定制，任务状态消息原文保留。停止请求使用独立的凭证刷新次数，只有明确的 HTTP 401、尚无结果帧且凭证已更新时才能重试一次。
 
 `RpcTransport.Failure` 按原因分类。对已绑定任务，只有响应流正常提前结束或传输 I/O 中断才允许向原端点回查一次。超时、取消、协议错误、对端拒绝及本地交付失败均不会重放原请求。
 

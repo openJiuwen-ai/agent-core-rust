@@ -54,7 +54,9 @@ For a single delegated tool, when the `WORKING` report includes prepared text, R
 
 [SessionEngineTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionEngineTest.java) includes a complete offline host and teardown. [SessionAdapterTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionAdapterTest.java) exercises expressions, catalog versions and delegation queries.
 
-### A2A
+### MCP and A2A
+
+`McpPayload.requestSchema(metadata, tool)` selects a nonempty schema for one tool under `_input_schema`. `McpCallAdapter` overloads accept a per-client `McpTaskStatusMessagePolicy` and a `ControlAuth` provider. Customize queue tokens while preserving the original message. Stop requests use a separate credential refresh budget. One retry is allowed only after an explicit HTTP 401 with no result frames and changed credentials.
 
 `RpcTransport.Failure` classifies errors by cause. For a bound task, only an early normal EOF or transport I/O interruption allows a single lookup at the original endpoint. Timeouts, cancellation, protocol errors, peer rejections and local delivery failures never replay the original request.
 

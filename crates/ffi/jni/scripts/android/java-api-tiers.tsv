@@ -112,6 +112,7 @@ l2	com/openjiuwen/core/duplexagent/sessionadapter/McpCatalog.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/McpHttp.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/McpPayload.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/McpResult.java
+l2	com/openjiuwen/core/duplexagent/sessionadapter/McpTaskStatusMessagePolicy.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/McpToolDescriptor.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/NativeWire.java
 l2	com/openjiuwen/core/duplexagent/sessionadapter/ProtocolAttempt.java

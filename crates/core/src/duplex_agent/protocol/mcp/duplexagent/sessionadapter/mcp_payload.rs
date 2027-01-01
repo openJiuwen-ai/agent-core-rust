@@ -4,6 +4,28 @@ use serde_json::Value;
 /// 在工具最终参数上填充缺省值并校验当前目录的 JSON Schema。
 pub struct McpPayload;
 impl McpPayload {
+    /// 调用级 Schema 按工具名存放的元数据键。
+    pub const INPUT_SCHEMA_META_KEY: &'static str = "_input_schema";
+
+    /// 只读取当前工具名下的非空 Schema，不修改目录或调用元数据。
+    pub fn request_schema<'a>(metadata: &'a Value, tool: &str) -> Option<&'a Value> {
+        let schema = metadata.get(Self::INPUT_SCHEMA_META_KEY)?.get(tool)?;
+        schema.as_object().filter(|m| !m.is_empty()).map(|_| schema)
+    }
+
+    /// 只按本次选中的 Schema 补缺省值并校验。调用级校验失败时不再尝试注册卡。
+    pub fn prepare_for_tool(
+        tool: &str,
+        metadata: &Value,
+        registered: &Value,
+        json: &str,
+    ) -> Option<String> {
+        Self::prepare(
+            Self::request_schema(metadata, tool).unwrap_or(registered),
+            json,
+        )
+    }
+
     /// 返回校验后的参数。缺失字段才填默认值，显式 null 保持原样。
     /// 空模式直接返回原文，格式或约束不满足时返回空值。
     pub fn prepare(schema: &Value, json: &str) -> Option<String> {

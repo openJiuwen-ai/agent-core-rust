@@ -12,6 +12,7 @@ use crate::tools::mcp::task::{
 use std::collections::HashSet;
 
 type Resolver = dyn Fn(&Execution) -> RpcResult<McpRoute> + Send + Sync;
+type ControlAuthResolver = dyn Fn(&McpRoute) -> McpControlAuth + Send + Sync;
 type StopDecision = dyn Fn(&Value) -> Option<bool> + Send + Sync;
 
 /// 独立停止命令。仅当业务请求已送出，且尚无终态时才执行一次。
@@ -55,12 +56,17 @@ impl McpStop {
         self
     }
 
-    async fn run(self, attempt: Arc<ProtocolAttempt>, mut binding: Value) -> RpcResult<()> {
+    async fn run(
+        self,
+        attempt: Arc<ProtocolAttempt>,
+        wire: Arc<dyn RpcTransport>,
+        mut binding: Value,
+    ) -> RpcResult<()> {
         let until = Instant::now() + Duration::from_secs(3);
         let mut headers = self.headers;
         let init = request(&self.address, &headers, "initialize", hello(), left(until)?);
         let token = attempt
-            .control(init, |frame| {
+            .control(&wire, init, |frame| {
                 negotiate(&mut headers, &frame);
                 Ok(false)
             })
@@ -75,7 +81,7 @@ impl McpStop {
             json!({}),
             left(until)?,
         );
-        attempt.control(ready, |_| Ok(false)).await?;
+        attempt.control(&wire, ready, |_| Ok(false)).await?;
         let key = format!("{}/stop", attempt.request.operation_key);
         binding["operationKey"] = json!(key);
         set_header(&mut headers, "Idempotency-Key", key);
@@ -83,7 +89,7 @@ impl McpStop {
         let call = request(&self.address, &headers, "tools/call", params, left(until)?);
         let mut replies = Vec::new();
         attempt
-            .control(call, |v| {
+            .control(&wire, call, |v| {
                 replies.push(v);
                 Ok(false)
             })
@@ -193,6 +199,16 @@ struct Bounded {
 }
 #[async_trait]
 impl RpcTransport for Bounded {
+    fn mcp_control(
+        &self,
+        endpoint: &Url,
+        key: Option<&str>,
+        auth: Option<&McpControlAuth>,
+    ) -> Option<Arc<dyn RpcTransport>> {
+        self.wire
+            .mcp_control(endpoint, key, auth)
+            .map(|wire| McpCallAdapter::bounded(wire, self.limit))
+    }
     fn requires_physical_completion(&self) -> bool {
         self.wire.requires_physical_completion()
     }
@@ -225,6 +241,8 @@ pub struct McpCallAdapter {
     resolver: Arc<Resolver>,
     transport: Arc<dyn RpcTransport>,
     observer: Option<RpcObserver>,
+    control_auth: Option<Arc<ControlAuthResolver>>,
+    status_messages: McpTaskStatusMessagePolicy,
 }
 impl McpCallAdapter {
     /// 观察工具调用及控制 RPC 的 request、sent、received 阶段，供宿主关联会话诊断。
@@ -234,6 +252,21 @@ impl McpCallAdapter {
         observe: impl Fn(&str, &Value) + Send + Sync + 'static,
     ) -> Self {
         self.observer = Some(Arc::new(observe));
+        self
+    }
+
+    /// 为停止请求单独选取鉴权端点。回调返回惰性凭证，不覆盖任务自身的认证状态。
+    pub fn with_control_auth(
+        mut self,
+        resolve: impl Fn(&McpRoute) -> McpControlAuth + Send + Sync + 'static,
+    ) -> Self {
+        self.control_auth = Some(Arc::new(resolve));
+        self
+    }
+
+    /// 为当前客户端设置工作进度判定策略，不影响其他客户端。
+    pub fn with_status_messages(mut self, policy: McpTaskStatusMessagePolicy) -> Self {
+        self.status_messages = policy;
         self
     }
 
@@ -248,6 +281,8 @@ impl McpCallAdapter {
             resolver: Arc::new(resolver),
             transport,
             observer: None,
+            control_auth: None,
+            status_messages: McpTaskStatusMessagePolicy::default(),
         }
     }
     /// 仅为指定端点和它的版本查询刷新凭证。非幂等调用的再次执行由会话端决定。
@@ -385,9 +420,24 @@ impl McpCallAdapter {
         attempt: Arc<ProtocolAttempt>,
         call: &Execution,
         mut route: McpRoute,
+        control_auth: Option<Arc<ControlAuthResolver>>,
+        status_messages: McpTaskStatusMessagePolicy,
     ) -> RpcResult<()> {
         let binding = json!({"toolCallId":call.call.call_id,"operationKey":call.operation_key,"session":route.session});
         let params = route.params(call, &binding)?;
+        let auth = control_auth.map(|resolve| resolve(&route));
+        let endpoint = route.stop.as_ref().map_or(&route.address, |s| &s.address);
+        let key = route
+            .stop
+            .as_ref()
+            .map(|_| format!("{}/stop", call.operation_key));
+        let wire = &attempt.transport;
+        let control = wire
+            .mcp_control(endpoint, key.as_deref(), auth.as_ref())
+            .unwrap_or_else(|| match auth {
+                Some(auth) => auth.bind(wire.clone(), endpoint.clone(), key.as_deref()),
+                None => wire.clone(),
+            });
         let mut headers = route.headers;
         if route.stateless_version.is_empty() || call.attempt > 1 {
             let init = request(
@@ -422,7 +472,8 @@ impl McpCallAdapter {
             );
         }
         if let Some(stop) = route.stop.take() {
-            attempt.bind_stop(move |a| stop.run(a, binding));
+            let wire = control.clone();
+            attempt.bind_stop(move |a| stop.run(a, wire, binding));
         }
         let read = McpTaskRead {
             attempt: &attempt,
@@ -446,7 +497,7 @@ impl McpCallAdapter {
                 Duration::from_secs(3),
             );
             let expected = id.clone();
-            attempt.bind_task(cancel, move |attempt, ack| {
+            attempt.bind_task(control, cancel, move |attempt, ack| {
                 let stopped = unwrap_task(ack);
                 if text(&stopped, "taskId") != expected {
                     return;
@@ -458,6 +509,7 @@ impl McpCallAdapter {
                 }
             });
             return McpTaskPoller {
+                status_messages,
                 read,
                 id,
                 working_text: &route.working_text,
@@ -509,6 +561,8 @@ impl Tools for McpCallAdapter {
         } else {
             channel
         };
+        let control_auth = self.control_auth.clone();
+        let status_messages = self.status_messages.clone();
         let resolver = self.resolver.clone();
         ProtocolAttempt::start(
             super::super::protocol_attempt::AttemptInfo::tool(&execution),
@@ -517,7 +571,7 @@ impl Tools for McpCallAdapter {
             self.observer.clone(),
             move |a| async move {
                 let route = resolver(&execution)?;
-                Self::run(a, &execution, route).await
+                Self::run(a, &execution, route, control_auth, status_messages).await
             },
         )
     }

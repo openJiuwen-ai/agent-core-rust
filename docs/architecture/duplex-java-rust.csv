@@ -115,6 +115,7 @@ openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/duplexagent/
 openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/duplexagent/sessionadapter/McpResult.java,crates/core/src/duplex_agent/protocol/mcp/duplexagent/sessionadapter/mcp_result.rs
 openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/duplexagent/sessionadapter/McpTaskPoller.java,crates/core/src/duplex_agent/protocol/mcp/duplexagent/sessionadapter/mcp_task_poller.rs
 openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/duplexagent/sessionadapter/McpTaskRead.java,crates/core/src/duplex_agent/protocol/mcp/duplexagent/sessionadapter/mcp_task_read.rs
+openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/duplexagent/sessionadapter/McpTaskStatusMessagePolicy.java,crates/core/src/duplex_agent/protocol/mcp/duplexagent/sessionadapter/mcp_task_status_message_policy.rs
 openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/duplexagent/sessionadapter/McpToolDescriptor.java,crates/core/src/duplex_agent/protocol/mcp/duplexagent/sessionadapter/mcp_tool_descriptor.rs
 openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/foundation/tool/mcp/McpClientRegistry.java,crates/core/src/duplex_agent/protocol/mcp/foundation/tool/mcp/mcp_client_registry.rs
 openjiuwen_extension/protocol/mcp/src/main/java/com/openjiuwen/core/foundation/tool/mcp/McpInvokeResultNormalizer.java,crates/core/src/duplex_agent/protocol/mcp/foundation/tool/mcp/mcp_invoke_result_normalizer.rs

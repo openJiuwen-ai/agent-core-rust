@@ -265,6 +265,17 @@ pub trait RpcTransport: Send + Sync {
         false
     }
 
+    /// 包装传输可为单次 MCP 取消提供独立的凭证与刷新预算。缺省由适配器直接绑定。
+    #[cfg(feature = "tools-mcp")]
+    fn mcp_control(
+        &self,
+        _endpoint: &Url,
+        _stop_key: Option<&str>,
+        _auth: Option<&super::McpControlAuth>,
+    ) -> Option<std::sync::Arc<dyn RpcTransport>> {
+        None
+    }
+
     /// 标识本次拒绝后能否使用新凭证重试，默认没有更新。
     fn renewed_rejection(&self) -> bool {
         false
