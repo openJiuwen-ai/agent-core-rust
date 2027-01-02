@@ -112,6 +112,11 @@ impl Drop for Pending {
 
 impl Pending {
     #[cfg(any(feature = "l2", feature = "full"))]
+    pub(super) fn id(&self) -> i64 {
+        self.id
+    }
+
+    #[cfg(any(feature = "l2", feature = "full"))]
     pub(super) fn active(&self) -> bool {
         get::<Ticket>(self.id).is_ok_and(|ticket| ticket.live.as_ref().is_some_and(Live::active))
     }
@@ -397,7 +402,7 @@ pub(super) fn event(key: i64, op: &str, args: Value) -> BridgeResult<Value> {
                 wire::FrameEvent::Sent
             } else {
                 let text: String = decode(args)?;
-                wire::FrameEvent::Result(serde_json::from_str(&text).map_err(|e| e.to_string())?)
+                wire::FrameEvent::Result(serde_json::from_str(&text).unwrap_or(Value::Null))
             };
             tx.try_send(event)
                 .map_err(|_| "RPC response backlog exceeded")?;

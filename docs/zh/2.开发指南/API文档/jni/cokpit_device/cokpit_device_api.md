@@ -57,7 +57,7 @@ core_profile=cockipt_device
 | react_agent | `ReActAgent` | `invoke` / `stream` | 单 Agent ReAct 入口 |
 | react_agent | `BaseAgent` | `invoke` / `getCard` | Agent 公共契约（抽象扩展点） |
 | react_agent | `AgentRail` | `onModelCall` / `onToolCall` | 模型/工具调用拦截扩展点 |
-| duplex_agent | `DuplexReActAgent` | `configure` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
+| duplex_agent | `DuplexReActAgent` | `configure` / `withHistoryStore` / `forSessions` / `scope` / `openSession` / `bind` / `invoke` / `stream` / `releaseSession` / `close` | 端侧本地模型调用和会话释放 |
 | duplex_agent | `SessionApi.ObservedSession` / `JniSession` | `evaluate` / `submit` / `cancel` / `release` | 只读判定、正式提交、按输入取消及会话释放 |
 | multi_agent | `JniMultiAgent` / `JniAgentTeamRuntime` | `run` / `addAgent` | 设备档与 L2 提供本地多智能体 |
 | common（共享底座） | `SysOperation` | `executeCmd` / `readFile` / `writeFile` | 各档保留的系统操作面 |
@@ -92,6 +92,8 @@ core_profile=cockipt_device
 `agent.bind` 为每次输入绑定观察者。文本和语音直接调用 `session.submit`。`AsyncReactLoop` 在正式用户轮中并发调度音频 FC 与 `bind` 末参数可选的 `SessionApi.Matcher`。拒识只提交用户输入和 `<silent/>`，不执行落败的工具计划。连续录音、打断判定后的接管、补播、TTS 和 DVM 由 Android 应用管理。设备包不再包含旧的文本和语音运行时。详见[本地输入配置与事件](../duplexagent/session_engine.md#本地文本和语音接入)。
 
 仅在时限内返回的无工具静默命中可以拒识。传 `null` 或使用不带 Matcher 的重载即可沿用模型。拒识时关闭本次输入绑定，保留原会话和旧任务。
+
+先于首次会话调用 `agent.withHistoryStore(store, texts)` 可绑定实例专用的检查点和用户转写读取回调。连续语音可在 `bind` 的 `optionsJson` 中设置 `interruptibleTool`，让被插话打断且尚未播报的同名工具结果有条件地并入下一批。未设置时语音仍按队列处理。详见[实例历史与恢复](../duplexagent/session_engine.md#跨实例恢复历史)。
 
 ## 4. 相关链接
 

@@ -64,7 +64,10 @@ public final class SessionApi {
         }
     }
 
-    /** attributes 中 duplex.preemptActiveRound=false 表示立即排队但不抢占活动轮或撤销重试。省略时沿用默认策略。 */
+    /**
+     * attributes 中 duplex.preemptActiveRound=false 表示立即排队但不抢占活动轮或撤销重试。省略时沿用默认策略。
+     * duplex.rejoinTool 指定允许重合并的工具，只有同名且完整、未播报的终态回执才可能重新入窗。
+     */
     public record Input(String inputId,
             String text,
             Optional<String> replyTo,
@@ -119,7 +122,7 @@ public final class SessionApi {
             Objects.requireNonNull(source);
             SessionApi.id(originId);
             Objects.requireNonNull(outputTarget);
-            history = List.copyOf(history);
+            history = immutableHistory(history);
             environment = Map.copyOf(environment);
         }
     }
@@ -305,13 +308,58 @@ public final class SessionApi {
         }
     }
 
+    private static List<Message> immutableHistory(List<Message> rows) {
+        // 只有本类创建的不可变列表可以复用，外部传入的集合必须防御性复制。
+        return rows instanceof HistoryRows ? rows : List.copyOf(rows);
+    }
+
+    /** 快照按不可变块共享，追加和创建分支均不改变旧视图。 */
+    private static final class HistoryRows extends AbstractList<Message> implements RandomAccess {
+        private static final int BLOCK=128;
+        private final Message[][] blocks;
+        private final int size;
+
+        HistoryRows(List<Message> prefix,List<Message> segment) {
+            int offset=prefix.size();
+            size=Math.addExact(offset,segment.size());
+            int count=size==0 ? 0 : 1+(size-1)/BLOCK;
+            blocks=new Message[count][];
+            int shared=0;
+            if (prefix instanceof HistoryRows prior) {
+                shared=offset/BLOCK;
+                System.arraycopy(prior.blocks,0,blocks,0,shared);
+            }
+            for (int i=shared;i<count;i++) {
+                int start=i*BLOCK;
+                var block=new Message[Math.min(BLOCK,size-start)];
+                for (int j=0;j<block.length;j++) {
+                    int k=start+j;
+                    block[j]=k<offset ? prefix.get(k) : segment.get(k-offset);
+                }
+                blocks[i]=block;
+            }
+        }
+
+        @Override public Message get(int index) {
+            if (index < 0 || index >= size) throw new IndexOutOfBoundsException();
+            return blocks[index/BLOCK][index%BLOCK];
+        }
+        @Override public int size() { return size; }
+    }
+
     public record Snapshot(long revision,
             List<Message> history,
             Map<String,String> references,
             Map<String,String> environment,
             boolean degraded) {
+        /** 只派生新快照，发布和持久化仍由会话负责。 */
+        public Snapshot withSegment(List<Message> segment,Map<String,String> nextReferences,Map<String,String> nextEnvironment) {
+            var rows=new HistoryRows(history,List.copyOf(segment));
+            return new Snapshot(Math.incrementExact(revision),rows,nextReferences,nextEnvironment,degraded);
+        }
+
         public Snapshot {
-            history = List.copyOf(history);
+            history = immutableHistory(history);
             references = Map.copyOf(references);
             environment = Map.copyOf(environment);
         }
@@ -404,6 +452,21 @@ public final class SessionApi {
         CompletionStage<Receipt> released();
     }
 
+    public record ArchiveKey(Scope scope, long generation, long epoch, String commitId,
+                             long baseRevision, long proposal, long definitionVersion) {}
+    public record ArchiveRequest(ArchiveKey key, Write draft, View origin,
+                                 Duration remaining, BooleanSupplier live) {}
+    public record ArchiveResult(ArchiveKey key, List<Message> segment) {
+        public ArchiveResult { segment = List.copyOf(segment); }
+    }
+    public interface ArchiveEngine extends Session.AsyncContextEngine {
+        /** 在邮箱之外编辑草稿。不得在此回调中发布或持久化消息。 */
+        CompletionStage<ArchiveResult> prepareArchive(ArchiveRequest request);
+        /** 同步发布已批准的完整段，持久化仅调度一次。 */
+        Snapshot publishPrepared(Write approved, View origin, BooleanSupplier repairAllowed,
+                                 Consumer<Map<String,Receipt>> persisted);
+    }
+
     @FunctionalInterface
     public interface Merge<R,T,P> { T apply(R rule,T current,P patch); }
 
@@ -412,6 +475,69 @@ public final class SessionApi {
         <R,T,P> BiFunction<T,BooleanSupplier,CompletionStage<T>> chain(
                 List<R> rules, Predicate<R> subscribed, Function<R,String> id, ToIntFunction<R> priority,
                 BiFunction<R,T,CompletionStage<P>> invoke, Merge<R,T,P> merge, Predicate<T> stop);
+    }
+
+    /** 只读阶段上下文。提交外部副作用前必须复查 live。 */
+    public record HookContext<P>(
+            Scope scope, long generation, Map<String,String> metadata,
+            BooleanSupplier live, P payload) {
+        public HookContext {
+            Objects.requireNonNull(scope);
+            metadata = Map.copyOf(metadata);
+            Objects.requireNonNull(live);
+            Objects.requireNonNull(payload);
+        }
+    }
+
+    public record InvokeEnd(Input input, Receipt terminal) {}
+    public record RoundStart(View view, Duration budget) {}
+    public record ModelEnd(RoundInput input, Answer answer, String prefix) {}
+    public record RoundEnd(RoundInput input, Answer answer, String completion,
+                           String prefix, String winner, String commit, long revision) {}
+    public record ModelFaultInfo(RoundInput input, int attempt, String reason) {}
+    public record FallbackInfo(View view, List<Message> input, String reason) {
+        public FallbackInfo { input = List.copyOf(input); }
+    }
+    public interface StageHooks {
+        CompletionStage<Input> beforeInvoke(HookContext<Input> ctx);
+        CompletionStage<Void> afterInvoke(HookContext<InvokeEnd> ctx);
+        CompletionStage<View> beforeRound(HookContext<RoundStart> ctx);
+        CompletionStage<RoundInput> beforeModelCall(HookContext<RoundInput> ctx);
+        CompletionStage<Answer> afterModelCall(HookContext<ModelEnd> ctx);
+        CompletionStage<Answer> afterRound(HookContext<RoundEnd> ctx);
+        CompletionStage<Void> onModelException(HookContext<ModelFaultInfo> ctx);
+        CompletionStage<Answer> failure(HookContext<FallbackInfo> ctx);
+    }
+    /** 在 Hooks.bind 后解析一次。选用后该阶段不再回调旧接口。 */
+    public interface StageHookProvider {
+        StageHooks stageHooks();
+        /** 宿主显式允许透传的业务属性，不能使用系统保留键。 */
+        default Set<String> metadataKeys() { return Set.of(); }
+    }
+
+    public record ToolStart(Execution execution, Consumer<Report> local) {}
+    public record ToolEnd(Execution execution, Report fact, long projectionId,
+                          Consumer<Map<String,String>> effects) {}
+    public record ToolFaultInfo(Execution execution, SendEvidence evidence, String reason) {}
+    public record ToolConfirm(Execution execution, String delivery, long version, long projectionId,
+                              Map<String,String> effects) {
+        public ToolConfirm {
+            effects = Collections.unmodifiableMap(new LinkedHashMap<>(effects));
+        }
+    }
+    public record ToolRevocation(Execution execution, String delivery, long version, long projectionId) {}
+    public interface StageTools {
+        CompletionStage<Call> beforeToolCall(HookContext<ToolStart> ctx);
+        CompletionStage<Report> afterToolCall(HookContext<ToolEnd> ctx);
+        CompletionStage<Void> onToolException(HookContext<ToolFaultInfo> ctx);
+        void confirm(HookContext<ToolConfirm> ctx);
+        /** 只撤销对应投影的授权，不施加业务副作用。 */
+        void revoke(ToolRevocation revocation);
+        /** 放弃计划或工具组完全退役时清理临时绑定，不发起远端取消。 */
+        default void releaseGroup(String groupId) {}
+    }
+    public interface StageToolProvider {
+        StageTools stageTools();
     }
 
     public interface Hooks {

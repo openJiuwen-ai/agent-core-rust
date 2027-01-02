@@ -32,6 +32,8 @@
 - 恢复已提交的文本、语音、打断标记和已配对的工具结果。正式轮拒识会保存用户输入和 `<silent/>`，在途推理和工具不会重新执行。损坏的检查点导致打开失败，未找到记录则开始新对话。
 - 要删除历史，调用 `try_release_session(id).await` 并检查返回结果。空白 ID、写入权冲突或删除失败返回错误。`release_session` 记录错误日志。使用自定义后端时，应在停止绑定该后端的实例前清除历史。
 
+本地实例也可在第一次打开会话前调用 `DuplexReActAgent::with_history_store(store, texts)`。显式传入 `SharedCheckpointer` 会为当前实例启用历史恢复，优先于会话的默认存储。实例已启动、已停止或使用外部会话端口时返回错误。`texts` 接收作用域和用户消息，可在模型及匹配器读取窗口时补充转写。返回 `Ok(None)` 或空白文本保留原文，返回错误会使本次窗口读取失败。回调需要支持并发且不能阻塞，读取结果不覆盖已提交的检查点。
+
 ## 通过 BaseAgent、Runner 和 A2A Server 调用
 
 `DuplexReActAgent` 实现 [`BaseAgent`](../agents/agent.md)。`agent_factory()` 返回 `agents::AgentFactory`。每次调用工厂都得到一个新的 `Box<dyn BaseAgent>`，各句柄共享原有 `SessionEngine`。同一会话可以在前一轮结束前继续提交输入，抢占时机由引擎策略决定。
@@ -80,6 +82,8 @@ async fn run_once(agent: &DuplexReActAgent) {
 
 SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期实例。先调用 `refresh_capabilities`，再调用 `open_session(scope, context)`。每条输入只调用 `session.submit(input)`。U2 可以在 U1 工具返回前提交。`reload_definition` 更新后续会话使用的定义，`stop_sessions("DRAIN")` 可以等待工作收尾。自定义绑定的实例从端口接收输入输出，`invoke_controller` 等本地入口需要本地构造函数。
 
+开启 `concurrentPolicy` 后，新的短工具可按 B1 策略取消其他组中排队的长工具。如果取消立即生效，引擎会在同一事件内重新检查同组结果。满足放行条件的结果立即入队，无需等待其他轮次的输出或持久化回执。正在执行的工具仍需确认停止后才能归还并发额度。
+
 `SessionOutput::new(lookup)` 由宿主按作用域、代次和 `view.environment["inputId"]` 查找 `Arc<Endpoint>`。工具轮的 `origin_id` 标识批次。`Endpoint::new(observer)` 将逐段文本、封口和结束分别交给 `SessionObserver::on_segment`、`on_sealed` 和 `on_end`。跳号或交付失败时 `on_failure` 接收错误，重复片段和重复封口会被忽略。端点已经解绑时返回 `CLOSED`。
 
 默认 `ReceiptBoundary::Commit` 在 U 提交后发布 `completed()`，端点仍可收到 T。`for_sessions_with_options(definition, bindings, ReceiptBoundary::AfterFollowUps, None)` 会等到关联工具、输出和写入收尾。本地调用用它回收绑定。已提交的请求在工作收尾前被取消时返回 `CANCELLED`，会话提前关闭时返回 `FAILED`。DA 使用委派终态。两种等待方式都通过 `Output` 交付正常回答。
@@ -102,6 +106,14 @@ SDK 使用 `DuplexReActAgent::for_sessions(definition, bindings)` 创建长期�
 
 - `historyLoadTimeoutMs` 是每代会话加载初始历史的独立时限，取正整数，默认 2000 毫秒，原为固定 30000 毫秒。慢存储可显式增大该值。超时会令本次打开失败，后续可重新打开。
 - `passOnMatcherTimeout` 默认为空数组。元素必须是 `requiredMatchers` 中不重复的名称，不能同时出现在 `stopOnError` 中。只有所列匹配器自身超时且轮次仍有预算时才按未命中继续。显式拒绝、回调异常和整轮超时均不放行。
+
+### 阶段回调与归档
+
+- `Hooks::stage_hooks` 和 `Tools::stage_tools` 可分别返回 `StageHooks` 和 `StageTools`。引擎在装配时按端口实例解析一次，同一工具执行器的多个注册名共享绑定。默认沿用旧接口。启用阶段回调后，同一阶段只执行一次。
+- `HookContext` 提供作用域、代次、有效期和本次负载。请求元数据只透传 `rail.request.*` 及 `Hooks::metadata_keys` 显式允许的可编辑属性，保留键会导致装配失败。业务副作用按投影 ID 暂存，确认时才生效。撤销只移除对应投影，工具组退役时调用 `release_group` 清理临时绑定。
+- `Context::archive_engine` 可返回 `ArchiveEngine`。`prepare_archive` 在邮箱外异步处理整段用户或工具输入及回答。必须原样返回归档键，保持消息顺序、身份及保留元数据。超时、失败或无效改写会回退到整段原稿，失效轮次的迟到结果会被丢弃。自管快照的 `publish_prepared` 须同步保留原历史前缀并追加完整批准段。发布失败会阻止新工具派发。
+- `Snapshot::with_segment` 只派生新快照。`Snapshot.history` 与 `View.history` 的 Rust 类型从 `Arc<[Message]>` 调整为 `session::SnapshotRows`。构造时可用 `.into()` 转换。克隆和追加共享不可变历史，迭代及序列化无需展开为连续切片，JSON 仍是数组。
+- `Agent::reload_definition` 拒绝更换智能体 ID 或在 SA 与 DA 间切换。同一代输入重试复用原回执，完成后只保留幂等回执至会话释放。正的输入预算按整毫秒向下取整，最少 1 毫秒。
 
 ## 本地示例
 
@@ -199,13 +211,23 @@ let stopped = agent.stop_sessions("DRAIN").await;
 
 两种调用适配器的 `with_rpc_observer` 均可订阅请求、发送与接收阶段，回调只接收关联信息，不应阻塞。MCP 的 `pending`、`queued`、`processing`、`submitted` 表示任务仍未结束，单独出现时不触发可播报的工作进度。
 
+### 协议兼容性
+
+- `McpPayload::request_schema` 只读取 `_input_schema` 中与当前工具同名的非空对象。`prepare_for_tool` 优先按它补默认值和校验，缺失时使用注册卡。调用级校验失败不会再次套用注册卡。
+- `McpCallAdapter::with_status_messages` 为单个客户端绑定 `McpTaskStatusMessagePolicy`，可通过 `with_token_extractor` 提取排队、运行与恢复标记。回执保留原始消息。`with_control_auth` 为取消或停止请求单独绑定 `McpControlAuth`。发送时才取凭证，回调返回 `None` 表示宿主不可用。只有未收到结果帧、明确收到 HTTP 401 且凭证有效更新时，符合条件的控制请求才可重试一次。不会由此重放业务调用。
+- `RpcFailure` 新增 `kind: RpcFailureKind`，结构体字面量需补此字段。`RpcFailure::new` 默认使用 `Unknown`，已知的本地错误可用 `RpcFailure::classified`。A2A 已绑定任务在流正常提前结束或明确的 `TransportIo` 中断后可向原端点单次回查。超时、取消、协议错误、交付失败和对端拒绝不触发回查。
+
 ## 单次音频输入
 
 宿主将一段 PCM16 写入 `AudioSegmentStore`，以唯一的 `utterance_id` 关联 `transcript`。调用 `VoiceAgentTurnExecutor::new(agent, fc, segments, max_tool_rounds)` 后可通过 `DuplexTurnExecutor::run_turn` 提交并等待正式轮完成。
 
 需要自行控制提交时，先打开本地会话，再调用 `SingleAgentTurnExecutor::bind` 或 `VoiceAgentTurnExecutor::bind` 获取 `turns::LocalInvocation`。绑定属于同一智能体、作用域和代际。文本和语音都在 Tokio 运行时中直接调用 `Arc::new(binding).submit()` 获取 `RequestReceipt`。端点保留至完成，提交后通过原会话按输入标识取消。
 
-本地语音绑定在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+本地语音绑定默认在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+
+连续语音可用 `HttpAudioFcClient::with_interruptible_tool(name)` 或实现 `AudioFcPort::interruptible_tool` 指定一个可抢占的工具名。非空名称为本次输入开启抢占，并设置 `duplex.rejoinTool`。空白名称仍按默认策略排队。
+
+当未播报的工具答复被用户输入抢占，下一条同名工具计划可将原批次整体并入新窗口。所有工具组必须与新计划使用同一配置版本，且原截止时间必须晚于窗口延长后的结束时间。等待和延长时长按新输入入箱时的配置计算。只合并完整的终态结果，进度、重试和委派不参与。重合并保留原截止时间，不重复执行工具。
 
 宿主可通过 `turns::InputObserver::rejection_matcher()` 返回本次语音的拒识器，默认返回 `None`。正式用户轮在同一上下文上并发调度 `rejector_llm` 和音频 FC，匹配等待受输入预算和 `matcherMs` 限制，模型完成后最多再等待 `raceMs`。仅及时、静默且不带工具的 `Match::Hit` 可以拒识。未命中、异常、超时或无效候选沿用模型结果。静默拒识提交用户输入和 `<silent/>`，不执行落败计划，也不播报标记。
 

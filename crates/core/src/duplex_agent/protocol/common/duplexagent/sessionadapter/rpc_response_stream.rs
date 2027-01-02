@@ -85,10 +85,9 @@ pub(super) async fn consume(
                 }
             }
             None => {
-                return Err(RpcFailure::new(
-                    "stream closed without completion",
+                return Err(RpcFailure::classified(
+                    super::RpcFailureKind::TransportIo,
                     SendEvidence::Unknown,
-                    true,
                 ))
             }
         }

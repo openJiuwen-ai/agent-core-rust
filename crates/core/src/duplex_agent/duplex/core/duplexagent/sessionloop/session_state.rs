@@ -10,6 +10,11 @@ use std::{
     sync::Arc,
 };
 
+pub(super) struct Window {
+    pub(super) timing: MergeWindow,
+    pub(super) config: Arc<Config>,
+}
+
 pub(super) struct SessionState {
     pub(super) snapshot: Snapshot,
     pub(super) config: Arc<Config>,
@@ -18,7 +23,8 @@ pub(super) struct SessionState {
     pub(super) groups: IndexMap<String, ToolGroup>,
     pub(super) calls: IndexMap<String, CallState>,
     pub(super) retired: HashMap<String, CallReceipt>,
-    pub(super) commits: HashMap<String, (usize, bool)>,
+    pub(super) commits: HashMap<String, CommitReceipt>,
+    pub(super) last_answer_blank: bool,
     pub(super) consumed: HashSet<DeliveryKey>,
     pub(super) writes: HashMap<String, PendingWrite>,
     pub(super) confirmed: BTreeMap<u64, u64>,
@@ -31,7 +37,7 @@ pub(super) struct SessionState {
     pub(super) active: Option<RoundState>,
     pub(super) closed: bool,
     pub(super) deadlines: DeadlineIndex,
-    pub(super) window: Option<MergeWindow>,
+    pub(super) windows: IndexMap<u64, Window>,
     pub(super) window_cycle: u64,
     // 只保留已提交且仍需等待工具、输出或写入确认的输入。
     pub(super) completions: IndexMap<String, Receipt>,
@@ -50,6 +56,10 @@ impl SessionState {
         catalog: Arc<Catalog>,
     ) -> Self {
         Self {
+            last_answer_blank: snapshot
+                .history
+                .last()
+                .is_none_or(|m| m.content.trim().is_empty()),
             persisted: snapshot.revision,
             snapshot,
             config,
@@ -70,7 +80,7 @@ impl SessionState {
             active: None,
             closed: false,
             deadlines: DeadlineIndex::default(),
-            window: None,
+            windows: IndexMap::new(),
             window_cycle: 0,
             completions: IndexMap::new(),
             epoch: 0,

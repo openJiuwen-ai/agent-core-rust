@@ -104,8 +104,30 @@ impl RemoteAgent {
         route: impl std::future::Future<Output = RpcResult<RemoteMessage>> + Send + 'static,
         receiver: impl Fn(RemoteResult) + Send + Sync + 'static,
     ) -> Handle {
+        self.stream_with_delivery(call, route, delivery(receiver))
+    }
+
+    /// 供带回执的宿主流式消费业务事件。交付失败应返回 DELIVERY_FAILED，禁止按网络断流补查。
+    ///
+    /// # Panics
+    /// 必须在 Tokio 运行时调用。
+    pub fn stream_with_delivery(
+        &self,
+        call: RemoteCall,
+        route: impl std::future::Future<Output = RpcResult<RemoteMessage>> + Send + 'static,
+        receiver: BoundCall,
+    ) -> Handle {
         let info = AttemptInfo::remote(&call.operation_key, call.remaining, true);
-        self.dispatch(Delivery::Stream, info, call, route, delivery(receiver))
+        let channel = BoundCall::new(move |report| {
+            if matches!(
+                report.kind,
+                ReportKind::Started | ReportKind::Control | ReportKind::CancelRequested
+            ) {
+                return Receipt::applied(report.delivery_id, report.version as u64);
+            }
+            receiver.report(report)
+        });
+        self.dispatch(Delivery::Stream, info, call, route, channel)
     }
 
     // SessionLoop 保留控制事实和首个有意义的进度。路由解析仍在工作任务内执行。

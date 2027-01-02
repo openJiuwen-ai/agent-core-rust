@@ -11,7 +11,7 @@ The base package is `com.openjiuwen.core`. The `api.session`, `sessionloop` and 
 | SDK consumer | Java entry points | Behavior |
 | --- | --- | --- |
 | Registration, models and tools | `api.session.SessionApi`, `DuplexReActAgent.forSessions`, `sessionloop.SessionEngine.start` | Bind models, output, hooks, matchers, executors and replies using `Definition` and `Bindings` |
-| Context and persistence | `SessionEngine.context`, `SessionApi.Session.AsyncContextEngine` | Load a snapshot per generation, read model and matcher windows, persist and look up receipts by commit |
+| Context and persistence | `SessionEngine.context` / `contextWithArchive`, `SessionApi.Session.AsyncContextEngine` | Load a snapshot per generation, read model and matcher windows, persist and look up receipts by commit |
 | Delegation | `sessionadapter.A2aCallAdapter`, `A2aIngressAdapter`, `A2aRpcHandler`, `A2aRpcRequest`, `A2aRpcSend`, `A2aRpcPublisher` | Parse routes and requests, bind tasks by affinity, publish progress and terminal results, query and cancel |
 | Discovery and execution | `sessionadapter.McpCallAdapter`, `McpCatalog`, `McpToolDescriptor`, `McpPayload`, `McpResult` | Negotiate protocol versions, verify catalog versions, prepare arguments, poll tasks and decode results |
 | Host HTTP and stream callbacks | `sessionadapter.RpcTransport`, `RpcCallbacks`, `RpcHttpResponse`, `McpHttp`, `A2aHttp`, `A2aHttpRequest`, `foundation.tool.mcp.client.McpHttpWire` | Use native HTTP or supply a host transport with synchronous responses, chunk callbacks and cancellation |
@@ -42,6 +42,12 @@ Seven-argument `SessionApi.Bindings` defaults to `ReceiptBoundary.COMMIT`. U2 ma
 
 In `Definition.configJson`, `historyLoadTimeoutMs` defaults to 2000 ms. To continue when a required matcher times out, register it in PRE and set, for example, `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`. Explicit denial and callback errors still block execution. See the [Rust session contract](../../core/duplexagent/duplexagent.md).
 
+### Stage ports and asynchronous archiving
+
+- Implement `SessionApi.StageHookProvider` or `StageToolProvider` on an existing hook or tool executor. Each instance binds once. The engine dispatches a stage only once. `HookContext` carries scope, generation, liveness and payload. `metadataKeys()` accepts only editable business keys. `rail.request.*` is included by default.
+- `StageTools.afterToolCall` buffers ordered side effects per projection. `confirm` applies only the approved projection, `revoke` withdraws its grant, and `releaseGroup` frees temporary bindings on group retirement.
+- `SessionEngine.contextWithArchive(load, read, prepare, persist, lookup)` prepares an entire segment outside the mailbox. `ArchiveResult` must preserve the request key, message identities, order and reserved metadata. On timeout or failure, a live round falls back to the whole original draft. `Snapshot.withSegment` derives a new snapshot and preserves prior history. Custom `SessionApi.ArchiveEngine` implementations must keep the prior prefix, publish the approved segment atomically in `publishPrepared` and schedule persistence only once per write.
+
 ## Sessions and receipts
 
 1. Call `DuplexReActAgent.forSessions` with the `SA` or `DA` role. A `DA` requires a replies port. Startup validates configuration and matcher names. Publish changes with `DuplexReActAgent.reloadDefinition`.
@@ -53,6 +59,12 @@ In `Definition.configJson`, `historyLoadTimeoutMs` defaults to 2000 ms. To conti
 For a single delegated tool, when the `WORKING` report includes prepared text, Rust sends the progress receipt after accepting the local tool result. If the terminal result arrives first and supersedes the pending progress, the host receives only the terminal reply. Status messages without prepared text and `CONTROL` notifications for multi-tool groups still go through immediately.
 
 [SessionEngineTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionEngineTest.java) includes a complete offline host and teardown. [SessionAdapterTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionAdapterTest.java) exercises expressions, catalog versions and delegation queries.
+
+### MCP and A2A
+
+`McpPayload.requestSchema(metadata, tool)` selects a nonempty schema for one tool under `_input_schema`. `McpCallAdapter` overloads accept a per-client `McpTaskStatusMessagePolicy` and a `ControlAuth` provider. Customize queue tokens while preserving the original message. Stop requests use a separate credential refresh budget. One retry is allowed only after an explicit HTTP 401 with no result frames and changed credentials.
+
+`RpcTransport.Failure` classifies errors by cause. For a bound task, only an early normal EOF or transport I/O interruption allows a single lookup at the original endpoint. Timeouts, cancellation, protocol errors, peer rejections and local delivery failures never replay the original request.
 
 ## Check the SDK and package local golden services
 
@@ -123,7 +135,8 @@ try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, obser
 - `bind(session, turnId, message, pcm, optionsJson, observer)` binds one input. For text, pass a nonblank `query` and two `null` audio arguments. For speech, set `query` to the transcript and optionally include `utterance_id`. Pass a PCM16 segment and JSON containing `fcEndpoint`, `fcModel` and `fcSystemPrompt`. Audio defaults to 16000 Hz mono. The turn ID must be nonblank. Bindings belong to one agent and generation.
 - Submit text and speech directly. In the formal user round, `AsyncReactLoop` starts the main model and RACE matchers concurrently. The overload `bind(session, turnId, message, pcm, optionsJson, observer, matcher)` associates one optional `SessionApi.Matcher` with this voice input. Use `null` for model-only behavior. Binding starts no inference. Text and tool rounds skip this rejector.
 - Return an asynchronous result promptly. Only a timely silent `HIT` with no calls can veto the FC plan. Use `DuplexReActAgent.rejectVoice()` for this answer. Failures, timeouts, `MISS` and invalid hits leave the decision to the model. Rejection commits the user input followed by `<silent/>` and discards the losing plan. The host preserves previous playback and submitted tools.
-- Local voice bindings set `duplex.preemptActiveRound=false` in `Input.attributes`. The input queues immediately with its own deadline and merge ordering. It cannot preempt active inference or cancel a pending retry. A previous turn waiting only on tools does not block the next user round. Text and inputs without this attribute keep the default preemption policy.
+- Local voice bindings default to `duplex.preemptActiveRound=false` in `Input.attributes`. The input queues immediately with its own deadline and merge ordering. It cannot preempt active inference or cancel a pending retry. A previous turn waiting only on tools does not block the next user round. Text and inputs without this attribute keep the default preemption policy.
+- For continuous speech, pass `"interruptibleTool":"tool_name"` in `optionsJson`. A nonblank name enables preemption and sets `duplex.rejoinTool`. The next plan for that tool can merge an interrupted, unspoken batch of terminal results into a window of the same configuration version. The original deadline must fall strictly after the window ends, including the extension configured when the new input arrived. Merging preserves the original deadline and never runs tools again. Progress, retries and delegations are excluded.
 - `ObservedSession.evaluate(input)` remains available for explicit read-only evaluation of SA inputs without `replyTo`. It returns an `Answer` without committing history or executing tools. Submit directly when using the voice rejector.
 - The `Function<String,String>` observer runs synchronously on native workers. Avoid waiting on the same session. `batch.results` carries only the current batch of `call_id`, `name` and `output` values. For text, return `null` to continue with the model, an empty string for silence or a nonempty reply. Speech tools emit `calls` and `result`. Each `seal` includes `source`, `cursor`, `reason`, `text`, `hasTools` and `matcher` (the winning matcher name, if any). One input can have several seals. Read the response from seals and check the `status()` and `reason()` of the `admitted()` and `completed()` receipts separately.
 - After submission use `session.cancel(new Target("INPUT", request.inputId()), reason)`. Close the endpoint on completion, timeout, cancellation, rejection or failure. Call `session.release(reason)` to end the session and `agent.close()` to dispose of the instance.
@@ -131,6 +144,8 @@ try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, obser
 Both Android demos use a shared host to select the active input, bind result templates, restore earlier replies and drive TTS and DVM. Upgrade the host and AAR together.
 
 ### Restoring history across instances
+
+Alternatively, call `DuplexReActAgent.withHistoryStore(Checkpointer store, UserText texts)` before opening a local session to enable per-instance storage. `store.save`, `recover` and `clear` write, read and delete Rust duplex v1 JSON strings by scope. Return `null` on a miss. Keep this format separate from Java kernel history. `UserText.resolve(scope, user)` can provide late transcripts concurrently for user rows in the current model or matcher window. Null or blank values keep the original. The callback must avoid blocking and session reentry. External bindings, active or closed instances throw `IllegalStateException`.
 
 Call `enableSessionCheckpoint(true)` on `ReactRuntimeConfig.builder()` and check `isSessionCheckpointEnabled()` on the resulting configuration. By default, the option is off, history lives with the instance and `agent.releaseSession(id)` also calls `Runner.release(id)`. This option leaves the SDK's custom context port unchanged.
 

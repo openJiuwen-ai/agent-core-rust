@@ -54,8 +54,14 @@ public final class RemoteAgent extends JniSession.Resource {
                     return completedStage(null);
                 }
                 var report = JniSession.read(args, "report", Report.class);
-                receiver.accept(new RemoteResult(report));
-                return completedStage(new Receipt(report.deliveryId(), "APPLIED", "", report.version(), Optional.empty()));
+                String status = "APPLIED";
+                try {
+                    receiver.accept(new RemoteResult(report));
+                } catch (RuntimeException failure) {
+                    // 接收方的 I/O 错误不能作为网络断流证据。
+                    status = "DELIVERY_FAILED";
+                }
+                return completedStage(new Receipt(report.deliveryId(), status, "", report.version(), Optional.empty()));
             }, Map.of("adapter", id(), "call", call), this));
         } catch (RejectedExecutionException rejected) {
             String key = call.operationKey();

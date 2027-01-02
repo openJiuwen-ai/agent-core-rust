@@ -7,12 +7,14 @@ use std::sync::{
 
 pub(super) struct ContextEngine {
     pub(super) port: Arc<dyn Context>,
+    pub(super) archive: Option<Arc<dyn ArchiveEngine>>,
     revision: AtomicU64,
     initial: Attributes,
 }
 impl ContextEngine {
     pub(super) fn new(port: Arc<dyn Context>, revision: u64, initial: Attributes) -> Self {
         Self {
+            archive: port.archive_engine(),
             port,
             revision: AtomicU64::new(revision),
             initial,
@@ -39,8 +41,9 @@ impl ContextEngine {
         if offset > 0 && n > 0 && rows[0].role != "U" {
             return Err(PortError::invalid("partial history block"));
         }
-        if !known[offset..]
+        if !known
             .iter()
+            .skip(offset)
             .chain(&input.input)
             .zip(&rows)
             .all(|(a, b)| boundary::same_identity(a, b))
@@ -48,7 +51,10 @@ impl ContextEngine {
             return Err(PortError::invalid("changed frozen identity"));
         }
         input.input = rows.split_off(n);
-        input.view.history = rows.into();
+        // 端口可能仅做校验。未裁剪也未改写的历史继续共享快照中的不可变块。
+        if offset != 0 || !known.iter().eq(&rows) {
+            input.view.history = rows.into();
+        }
         Ok(input)
     }
     pub(super) fn add_messages(
@@ -56,16 +62,37 @@ impl ContextEngine {
         before: &Snapshot,
         accepted: &mut Write,
         origin: &View,
-    ) -> Snapshot {
+    ) -> PortResult<Snapshot> {
         debug_assert_eq!(accepted.expected_revision, before.revision);
         debug_assert_eq!(accepted.revision, before.revision + 1);
-        let edits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.port.process(accepted, origin)
-        }));
-        let mut snapshot = before.append_checked(accepted, edits.ok().and_then(Result::ok));
+        let mut snapshot = if let Some(engine) = &self.archive {
+            let external = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                engine.publish_prepared(accepted, origin)
+            }))
+            .map_err(|_| PortError::invalid("archive publication failed"))??;
+            match external {
+                None => before.publish(accepted),
+                Some(next) => {
+                    if next.revision != accepted.revision
+                        || !next
+                            .history
+                            .iter()
+                            .eq(before.history.iter().chain(&accepted.segment))
+                    {
+                        return Err(PortError::invalid("foreign archive publication"));
+                    }
+                    next
+                }
+            }
+        } else {
+            let edits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.port.process(accepted, origin)
+            }));
+            before.append_checked(accepted, edits.ok().and_then(Result::ok))
+        };
         snapshot.environment.extend(self.initial.clone());
         self.revision.store(snapshot.revision, Ordering::Release);
-        snapshot
+        Ok(snapshot)
     }
 }
 
@@ -102,15 +129,13 @@ impl Snapshot {
             }
             _ => log::warn!("忽略无效的历史编辑"),
         }
+        self.publish(accepted)
+    }
+
+    fn publish(&self, accepted: &Write) -> Self {
         let mut snapshot = self.clone();
         snapshot.revision = accepted.revision;
-        snapshot.history = self
-            .history
-            .iter()
-            .chain(&accepted.segment)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into();
+        snapshot.history = self.history.appended(accepted.segment.clone());
         for (k, v) in &accepted.parts {
             if let Some(key) = k.strip_prefix("environment.") {
                 snapshot.environment.insert(key.into(), v.clone());

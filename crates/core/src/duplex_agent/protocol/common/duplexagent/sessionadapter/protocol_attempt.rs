@@ -26,6 +26,7 @@ struct State {
     terminal: bool,
     task_bound: bool,
     working: bool,
+    delivery_failed: bool,
     sequence: i64,
     cancelled: bool,
     finished: bool,
@@ -124,7 +125,7 @@ impl ProtocolAttempt {
                         true,
                     ),
                     Ok(Err(error)) => error,
-                    Err(_) => RpcFailure::new("protocol callback failed", evidence, true),
+                    Err(_) => RpcFailure::classified(super::RpcFailureKind::Unknown, evidence),
                 };
                 let payload = failure
                     .payload
@@ -209,6 +210,7 @@ impl ProtocolAttempt {
 
     pub(super) fn bind_task(
         self: &Arc<Self>,
+        wire: Arc<dyn RpcTransport>,
         mut cancel: RpcRequest,
         ack: impl FnOnce(&Arc<Self>, Value) + Send + 'static,
     ) {
@@ -217,7 +219,7 @@ impl ProtocolAttempt {
             cancel.remaining = Duration::from_secs(3);
             let mut values = Vec::new();
             let result = attempt
-                .control(cancel, |v| {
+                .control(&wire, cancel, |v| {
                     values.push(v);
                     Ok(false)
                 })
@@ -306,7 +308,7 @@ impl ProtocolAttempt {
         );
         state.sequence += 1;
         let version = state.sequence;
-        let retryable = retry && !state.task_bound;
+        let retryable = retry && !state.task_bound && !state.cancelled;
         let delivery_id = format!(
             "{}/{}/{}",
             self.request.operation_key,
@@ -326,7 +328,10 @@ impl ProtocolAttempt {
             retryable,
         };
         drop(state);
-        self.channel.report(report);
+        let delivered = std::panic::catch_unwind(AssertUnwindSafe(|| self.channel.report(report)));
+        if !delivered.is_ok_and(|receipt| receipt.status != "DELIVERY_FAILED") {
+            self.lock().delivery_failed = true;
+        }
     }
 
     pub(super) async fn rpc(
@@ -354,19 +359,22 @@ impl ProtocolAttempt {
                 &self.request.operation_key,
             );
         }
-        self.exchange(request, business, consume).await
+        self.exchange(&self.transport, request, business, consume)
+            .await
     }
 
     pub(super) async fn control(
         self: &Arc<Self>,
+        wire: &Arc<dyn RpcTransport>,
         request: RpcRequest,
         consume: impl FnMut(Value) -> RpcResult<bool> + Send,
     ) -> RpcResult<Option<String>> {
-        self.exchange(request, false, consume).await
+        self.exchange(wire, request, false, consume).await
     }
 
     async fn exchange(
         self: &Arc<Self>,
+        wire: &Arc<dyn RpcTransport>,
         request: RpcRequest,
         business: bool,
         mut consume: impl FnMut(Value) -> RpcResult<bool> + Send,
@@ -405,11 +413,18 @@ impl ProtocolAttempt {
             if !frame.is_object() {
                 return Err(RpcFailure::invalid("invalid RPC result"));
             }
-            consume(frame)
+            let complete = consume(frame)?;
+            if business && self.lock().delivery_failed {
+                return Err(RpcFailure::classified(
+                    super::RpcFailureKind::DeliveryFailed,
+                    SendEvidence::Sent,
+                ));
+            }
+            Ok(complete)
         };
         let mut frames = RpcFrames::new(&mut sent, &mut accept);
-        let exchange = self.transport.exchange(request, &mut frames);
-        let result = if self.transport.requires_physical_completion() {
+        let exchange = wire.exchange(request, &mut frames);
+        let result = if wire.requires_physical_completion() {
             exchange.await
         } else {
             tokio::time::timeout(budget, exchange)
@@ -418,6 +433,11 @@ impl ProtocolAttempt {
         };
         result.map_err(|mut error| {
             if !business {
+                // 查询或控制请求的拒绝不能作为原业务未执行的证据。
+                if error.kind == super::RpcFailureKind::PeerRejection {
+                    error.payload = None;
+                    error.http_status = 0;
+                }
                 error.evidence = if self.lock().sent {
                     SendEvidence::Unknown
                 } else {

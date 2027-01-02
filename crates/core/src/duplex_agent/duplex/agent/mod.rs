@@ -202,6 +202,25 @@ impl DuplexReActAgent {
             .ok_or_else(|| controller_error("use open_session with host bindings"))
     }
 
+    /// 在首次打开本地会话前绑定实例专用的检查点并启用历史恢复。不会改变进程默认存储。
+    /// 模型与匹配器读取窗口时，texts 可为用户消息返回迟到的转写。None 或空白沿用原文。
+    /// 回调可被并发调用，不应阻塞或重入本会话。检查点始终存储原始用户消息。
+    ///
+    /// # Errors
+    /// 宿主自行装配端口、实例已启动或已停止时返回错误。
+    pub fn with_history_store(
+        &self,
+        store: crate::store::checkpoint::SharedCheckpointer,
+        texts: impl Fn(&Scope, &Message) -> PortResult<Option<String>> + Send + Sync + 'static,
+    ) -> Result<&Self, BaseError> {
+        let ports = self.local_ports()?;
+        if ports.stopped.load(Ordering::Acquire) {
+            return Err(controller_error("duplex agent stopped"));
+        }
+        ports.checkpoints.configure(store, Arc::new(texts))?;
+        Ok(self)
+    }
+
     /// 在首次打开本地会话前配置合并窗口，单位为毫秒。窗口已固定时返回 false。
     ///
     /// # Errors
@@ -381,6 +400,7 @@ impl DuplexReActAgent {
         if ports.stopped.load(Ordering::Acquire) {
             return Err(controller_error("duplex agent stopped"));
         }
+        ports.checkpoints.start();
         lock(&ports.initial).take();
         // 工具授权按绑定时的快照隔离。刷新目录时保留仍有在途工作的工具名。
         let mut names: HashSet<_> = self.cards(ports).into_keys().collect();
@@ -394,7 +414,7 @@ impl DuplexReActAgent {
             }
             *catalog = Some(names);
         }
-        if ports.config.session_checkpoint {
+        if ports.checkpoints.enabled(ports.config.session_checkpoint) {
             ports
                 .checkpoints
                 .bind(&scope, host)
@@ -513,7 +533,7 @@ impl DuplexReActAgent {
         ports.cancel_session(id);
         let scope = self.scope(id);
         self.engine.release_scope(&scope).await;
-        if ports.config.session_checkpoint {
+        if ports.checkpoints.enabled(ports.config.session_checkpoint) {
             ports.checkpoints.clear(&scope).await?;
         }
         Ok(())
@@ -533,6 +553,7 @@ impl DuplexReActAgent {
             return self.engine.stop(mode).await;
         }
         let _guard = ports.catalog.lock().await;
+        ports.checkpoints.start();
         ports.stopped.store(true, Ordering::Release);
         let receipt = self.engine.stop(mode).await;
         ports.checkpoints.stop().await;

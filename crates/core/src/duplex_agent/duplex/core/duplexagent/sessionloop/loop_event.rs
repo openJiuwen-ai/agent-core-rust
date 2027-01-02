@@ -16,7 +16,14 @@ pub(super) enum Stage {
     Fallback,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum ProjectionStage {
+    Projecting,
+    Confirming,
+}
+
 pub(super) struct Projected {
+    pub(super) stage: ProjectionStage,
     pub(super) task: Arc<Projection>,
     pub(super) result: Option<Report>,
     pub(super) actions: IndexMap<String, String>,
@@ -40,6 +47,8 @@ pub(super) enum LoopEvent {
     ),
     #[cfg(test)]
     History(tokio::sync::oneshot::Sender<Arc<[Message]>>),
+    #[cfg(test)]
+    Reconfigured(Arc<Config>),
     Input(Input),
     Cancel(Option<u64>, Target, String),
     Refreshed(Arc<Catalog>),
@@ -54,6 +63,7 @@ pub(super) enum LoopEvent {
     Finished(u64, Answer),
     Reported(Arc<Invocation>, Report, ReportDigest),
     Projected(Projected),
+    Archived(Arc<ArchiveKey>, super::archive_context_engine::Approval),
     Persisted(String, u64, bool),
     Sent(String, u64, u64, String),
 }

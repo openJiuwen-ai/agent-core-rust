@@ -35,10 +35,7 @@ impl AsyncReactLoop {
                 self.end_waiting(&old, "CANCELLED", "PREEMPTED");
             }
         }
-        let deadline = after(
-            self.now,
-            input.remaining.as_millis().clamp(1, u64::MAX as u128) as u64,
-        );
+        let deadline = after(self.now, input.remaining_ms());
         let arrival = ReceivedInput {
             event: input,
             seq: self.seq,
@@ -71,14 +68,17 @@ impl AsyncReactLoop {
         }
         self.effects
             .push(Effect::Invoke(arrival.event.input_id.clone()));
-        let key = self.state.inputs.add_user(arrival);
+        let key = self
+            .state
+            .inputs
+            .add_user(arrival, self.state.config.clone());
         self.state.deadlines.set(Kind::Input, &key, deadline);
     }
 
     fn awaiting_tool_answer(&self) -> bool {
         self.state.snapshot.history.last().is_some_and(|m| {
             m.role == "A"
-                && m.content.trim().is_empty()
+                && self.state.last_answer_blank
                 && m.calls
                     .iter()
                     .filter_map(|p| self.state.calls.get(&p.call_id))
@@ -193,7 +193,7 @@ impl AsyncReactLoop {
             .iter()
             .filter_map(|id| self.state.calls.get(id))
             .filter(|call| call.pending.is_some());
-        let owner = if self.state.config.merge_bind_latest_input {
+        let owner = if input.config.merge_bind_latest_input {
             pending.next_back()
         } else {
             pending.next()
@@ -738,7 +738,7 @@ impl AsyncReactLoop {
             Phase::WaitModel => self.failure(r, "CAPACITY_FAILED", retryable),
             Phase::Running => self.model_failed(r, "MODEL_FAILED", retryable),
             Phase::Finalizing => self.failure(r, "FINALIZE_FAILED", retryable),
-            Phase::Ended => {}
+            Phase::Archiving | Phase::Ended => {}
         }
     }
 
@@ -786,7 +786,7 @@ impl AsyncReactLoop {
             .deadline
             .min(after(self.now, self.state.config.after_ms));
         self.effects
-            .push(Effect::Fallback(r.frozen(), reason.into()));
+            .push(Effect::Fallback(r.frozen(), reason.into(), r.begin()));
     }
 
     pub(super) fn revoke(&mut self, r: &mut RoundState) {
@@ -819,6 +819,10 @@ impl AsyncReactLoop {
         self.remove_input(&r.input);
         if r.user() && r.input.reply.is_none() {
             self.respond(&r.view.origin_id, status, reason);
+            if r.phase == Phase::Archiving && r.output.cursor > 0 {
+                self.effects
+                    .push(Effect::End(r.view.clone(), reason.into()));
+            }
         }
         if !r.user() {
             self.record_failure(r.view.environment.get("inputId"), reason);

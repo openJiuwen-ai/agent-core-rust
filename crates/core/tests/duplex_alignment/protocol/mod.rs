@@ -94,7 +94,10 @@ fn frame(v: Value) -> RpcResult<Vec<Value>> {
     Ok(vec![v])
 }
 fn lost() -> RpcResult<Vec<Value>> {
-    Err(RpcFailure::new("cut", SendEvidence::Unknown, true))
+    Err(RpcFailure::classified(
+        RpcFailureKind::TransportIo,
+        SendEvidence::Unknown,
+    ))
 }
 
 #[async_trait]

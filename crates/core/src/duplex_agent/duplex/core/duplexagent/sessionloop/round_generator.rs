@@ -4,6 +4,7 @@ use super::{
     boundary,
     capacity_pool::CapacityPool,
     context_engine::ContextEngine,
+    hook_dispatch::BoundPorts,
     loop_event::{LoopEvent, Stage},
     scheduler::Clock,
     session_mailbox::SessionMailbox,
@@ -45,7 +46,7 @@ impl Destination {
 
 type MatcherWindow = Arc<OnceCell<PortResult<RoundInput>>>;
 pub(super) struct RoundGenerator {
-    ports: Arc<Bindings>,
+    ports: Arc<BoundPorts>,
     clock: Clock,
     context: Arc<ContextEngine>,
     mailbox: SessionMailbox,
@@ -54,7 +55,7 @@ pub(super) struct RoundGenerator {
 }
 impl RoundGenerator {
     pub(super) fn new(
-        ports: Arc<Bindings>,
+        ports: Arc<BoundPorts>,
         clock: Clock,
         context: Arc<ContextEngine>,
         mailbox: SessionMailbox,
@@ -91,7 +92,7 @@ impl RoundGenerator {
                 })
                 .await
                 .clone()?;
-            self.ports.matchers[&name].match_input(input).await
+            self.ports.raw.matchers[&name].match_input(input).await
         })
         .catch_unwind()
         .await
@@ -197,8 +198,9 @@ impl RoundGenerator {
         }
         authority.started.store(true, Ordering::Release);
         let sink = self.sink(actual.clone(), permit, authority, destination.clone());
-        match std::panic::catch_unwind(AssertUnwindSafe(|| self.ports.model.generate(actual, sink)))
-        {
+        match std::panic::catch_unwind(AssertUnwindSafe(|| {
+            self.ports.raw.model.generate(actual, sink)
+        })) {
             Ok(handle) => self.models.bind(permit, handle),
             Err(_) => {
                 self.models.unconfirmed(permit);

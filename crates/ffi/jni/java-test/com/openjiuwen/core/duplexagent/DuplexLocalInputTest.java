@@ -144,6 +144,27 @@ class DuplexLocalInputTest {
     }
 
     @Test
+    void onlyExplicitRealtimeAudioOptsIntoInterruptionAndRejoin() throws Exception {
+        var server = model(new CopyOnWriteArrayList<>());
+        try (var agent = agent(server, "live_voice").forSessions()) {
+            var session = agent.openSession(agent.scope("voice"), Map.of()).toCompletableFuture().get(5, TimeUnit.SECONDS);
+            for (String name : List.of("", "  ", "vehicle")) {
+                var config = JSON.writeValueAsString(Map.of(
+                        "fcEndpoint", "http://127.0.0.1:" + server.getAddress().getPort() + "/audio",
+                        "fcModel", "audio", "fcSystemPrompt", "助手", "interruptibleTool", name));
+                try (var bound = agent.bind(session, "turn-" + name, Map.of("query", "调温"),
+                        new byte[7680], config, ignored -> null)) {
+                    var attributes = bound.input().attributes();
+                    assertEquals(Boolean.toString(!name.isBlank()), attributes.get("duplex.preemptActiveRound"));
+                    assertEquals(name.isBlank() ? null : name, attributes.get("duplex.rejoinTool"));
+                }
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void voiceDecisionIsSilentOnRejectionAndReusedAfterAcceptance() throws Exception {
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var sealed = new CopyOnWriteArrayList<String>();

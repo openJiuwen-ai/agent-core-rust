@@ -20,13 +20,16 @@ mod mcp_payload;
 mod mcp_result;
 mod mcp_task_poller;
 mod mcp_task_read;
+mod mcp_task_status_message_policy;
 mod mcp_tool_descriptor;
 
+pub use mcp_authentication::McpControlAuth;
 pub use mcp_call_adapter::{McpCallAdapter, McpDiscovery, McpRoute, McpStop};
 pub use mcp_catalog::McpCatalog;
 pub use mcp_http::McpHttp;
 pub use mcp_payload::McpPayload;
 pub use mcp_result::McpResult;
+pub use mcp_task_status_message_policy::McpTaskStatusMessagePolicy;
 pub use mcp_tool_descriptor::McpToolDescriptor;
 
 fn text<'a>(object: &'a Value, key: &str) -> &'a str {

@@ -51,7 +51,7 @@ pub(super) struct History {
 impl History {
     pub(super) fn new(scope: &Scope, ports: Arc<Ports>) -> Self {
         Self {
-            writer: if !ports.config.session_checkpoint {
+            writer: if !ports.checkpoints.enabled(ports.config.session_checkpoint) {
                 None
             } else {
                 ports.checkpoints.get(&scope.session_id)
@@ -66,11 +66,27 @@ impl Context for History {
     async fn load(&self, minimum: u64) -> PortResult<Snapshot> {
         match &self.writer {
             Some(writer) => writer.load(minimum).await,
-            None if self.ports.config.session_checkpoint => {
+            None if self
+                .ports
+                .checkpoints
+                .enabled(self.ports.config.session_checkpoint) =>
+            {
                 Err(PortError::invalid("missing duplex checkpoint binding"))
             }
             None => Ok(Snapshot::default()),
         }
+    }
+
+    async fn get_context_window(
+        &self,
+        input: &RoundInput,
+        purpose: WindowUse,
+    ) -> PortResult<Vec<Message>> {
+        let mut rows = MemoryContext.get_context_window(input, purpose).await?;
+        if let Some(writer) = &self.writer {
+            writer.resolve_users(&input.view.scope, &mut rows)?;
+        }
+        Ok(rows)
     }
 
     fn process(&self, write: &Write, origin: &View) -> PortResult<Vec<Message>> {

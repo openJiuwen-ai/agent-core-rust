@@ -15,6 +15,8 @@ import com.openjiuwen.core.duplexagent.base.DuplexControllerConfig;
 import com.openjiuwen.core.duplexagent.react.ReactRuntimeConfig;
 import com.openjiuwen.core.runner.Runner;
 import com.openjiuwen.core.session.Session;
+import com.openjiuwen.core.session.checkpointer.Checkpointer;
+import com.openjiuwen.jni.JniSession;
 import com.openjiuwen.core.session.stream.StreamMode;
 import com.openjiuwen.core.singleagent.AbilityManager;
 import com.openjiuwen.core.singleagent.BaseAgent;
@@ -38,7 +40,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
     private final DuplexControllerConfig config = new DuplexControllerConfig();
     private final JniDuplexReActAgent agent;
     private final AbilityManager abilities;
-    private final boolean sessionCheckpoint;
+    private volatile boolean sessionCheckpoint;
     private final SessionEngine.Local localSessions;
     // ANDROID_PROFILE_BEGIN:session
     private final SessionApi.Agent engine;
@@ -117,6 +119,27 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
         return this;
     }
 
+    /** 为模型及匹配器读取的用户行补充迟到的转写。返回 null 或空白沿用原文。 */
+    @FunctionalInterface
+    public interface UserText {
+        /** 可从不同的工作线程并发调用，不得阻塞或重入当前会话。 */
+        String resolve(SessionApi.Scope scope, SessionApi.Message user);
+    }
+
+    /**
+     * 为本地实例启用历史恢复，不改变进程默认存储。首次打开会话后或关闭后不允许更换。
+     * store 以作用域键保存 JSON 字符串，未命中返回 null。texts 不会改写已冻结或持久化的输入。
+     * @throws IllegalStateException 已开始使用、已关闭或通过外部端口装配
+     */
+    public synchronized DuplexReActAgent withHistoryStore(Checkpointer store, UserText texts) {
+        Objects.requireNonNull(store, "store");
+        Objects.requireNonNull(texts, "texts");
+        JniSession.historyStore(local().handle(), store, (scope, row) -> texts.resolve(
+                JniSession.decode(scope, SessionApi.Scope.class), JniSession.decode(row, SessionApi.Message.class)));
+        sessionCheckpoint = true;
+        return this;
+    }
+
     /** 首次开会话前固定合并窗口，单位为毫秒，两个参数均须非负。 */
     public DuplexReActAgent forSessions(long waitMs, long extendMs) {
         configure(Map.of("mergeWaitMs", waitMs, "mergeWindowExtendMs", extendMs));
@@ -140,6 +163,7 @@ public final class DuplexReActAgent extends BaseAgent implements AutoCloseable {
 
     /**
      * 在本地会话绑定本次输入。文本传非空 query，语音另传 PCM16 和音频模型选项。
+     * 语音 config 指定非空 interruptibleTool 时，可抢占并重合并同名工具的未播报终态回执，默认排队。
      * 观察者在原生工作线程接收 calls、result、seal 和 batch，不能等待同一会话。
      * batch 返回当前工具批次的模板答复，返回 null 沿用已配置的模型策略。
      * 调用方在提交完成或放弃输入时须关闭返回的端点。

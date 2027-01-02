@@ -2,9 +2,10 @@
 use super::{
     pending_input::{PendingInput, Subject},
     received_input::ReceivedInput,
-    values::Time,
+    values::{Config, Time},
 };
 use indexmap::IndexMap;
+use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct PendingInputs {
@@ -13,15 +14,17 @@ pub(super) struct PendingInputs {
     serial: u64,
 }
 impl PendingInputs {
-    pub(super) fn add_user(&mut self, arrival: ReceivedInput) -> String {
+    pub(super) fn add_user(&mut self, arrival: ReceivedInput, config: Arc<Config>) -> String {
         let key = format!("user-{}", arrival.seq);
         let input = PendingInput {
             key: key.clone(),
+            config,
             ready_seq: 0,
             reply: arrival.event.reply_to.clone(),
             deadline: arrival.deadline,
             attempt: 0,
             retry_at: None,
+            restored_unspoken: false,
             subject: Subject::User(arrival.into()),
         };
         self.users.insert(key.clone(), input);
@@ -31,7 +34,8 @@ impl PendingInputs {
         &mut self,
         members: Vec<String>,
         reply: Option<String>,
-    ) -> Option<&PendingInput> {
+        config: &Arc<Config>,
+    ) -> Option<&mut PendingInput> {
         if members.is_empty() {
             return None;
         }
@@ -41,15 +45,17 @@ impl PendingInputs {
             key.clone(),
             PendingInput {
                 key,
+                config: config.clone(),
                 ready_seq: self.serial,
                 reply,
                 deadline: Time::MAX,
                 attempt: 0,
                 retry_at: None,
+                restored_unspoken: false,
                 subject: Subject::Batch(members.into()),
             },
         );
-        self.batches.last().map(|(_, entry)| entry)
+        self.batches.last_mut().map(|(_, entry)| entry)
     }
     pub(super) fn select_next(&self) -> Option<&PendingInput> {
         // 后来的非抢占输入不能越过正在退避的重试。普通输入仍按原策略优先。
@@ -102,6 +108,11 @@ impl PendingInputs {
     pub(super) fn remove(&mut self, key: &str) {
         self.users.shift_remove(key);
         self.batches.shift_remove(key);
+    }
+    pub(super) fn clear_restored(&mut self) {
+        for batch in self.batches.values_mut() {
+            batch.restored_unspoken = false;
+        }
     }
     pub(super) fn batches(&self) -> impl Iterator<Item = &PendingInput> {
         self.batches.values()

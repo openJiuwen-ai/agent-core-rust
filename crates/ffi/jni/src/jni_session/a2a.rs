@@ -89,11 +89,7 @@ pub(super) fn stream(host: Host, mut args: Value) -> BridgeResult<Handle> {
         let data = resolve_route(data, &host).await?;
         remote_message(data, host).map_err(wire::invalid)
     };
-    Ok(
-        remote.stream_with_async_route(field(&args, "call")?, resolve, move |result| {
-            sink.report(result.report);
-        }),
-    )
+    Ok(remote.stream_with_delivery(field(&args, "call")?, resolve, sink))
 }
 
 pub(super) async fn invoke(

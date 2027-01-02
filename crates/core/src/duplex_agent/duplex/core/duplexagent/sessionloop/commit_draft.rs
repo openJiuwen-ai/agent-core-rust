@@ -21,6 +21,27 @@ pub(super) fn safe_content(answer: &Answer, frozen: bool) -> bool {
     !answer.text.trim().is_empty() || frozen && answer.silent
 }
 impl CommitDraft {
+    // 校验重建后的草稿和提案仍一一对应，更新正文与待持久化分片。
+    pub(super) fn approve(&mut self, segment: Vec<Message>) -> bool {
+        if self.write.segment.len() != segment.len()
+            || !self
+                .write
+                .segment
+                .iter()
+                .zip(&segment)
+                .all(|(a, b)| super::boundary::same_identity(a, b))
+        {
+            return false;
+        }
+        for row in &segment {
+            self.write
+                .parts
+                .insert(format!("history/{}", row.id), row.content.clone());
+        }
+        self.write.segment = segment;
+        true
+    }
+
     pub(super) fn build(
         state: &SessionState,
         r: &RoundState,

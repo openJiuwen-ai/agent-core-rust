@@ -1,6 +1,7 @@
 use super::{
     super::session_api::{Call, Report},
-    effect::{ExecutionTask, Projection},
+    effect::{Effect, ExecutionTask, Projection},
+    loop_event::ProjectionStage,
     values::*,
 };
 use std::{collections::HashMap, sync::Arc};
@@ -21,6 +22,7 @@ pub(super) struct CallState {
     pub(super) working: bool,
     pub(super) execution: Option<ExecutionTask>,
     pub(super) projecting: Option<Arc<Projection>>,
+    pub(super) stage: Option<ProjectionStage>,
     pub(super) final_fact: bool,
     pub(super) progress_replied: bool,
     pub(super) retry_due: bool,
@@ -50,6 +52,7 @@ impl CallState {
             working: false,
             execution: None,
             projecting: None,
+            stage: None,
             final_fact: false,
             progress_replied: false,
             retry_due: false,
@@ -61,9 +64,11 @@ impl CallState {
             reports: HashMap::new(),
         }
     }
-    pub(super) fn revoke_projection(&mut self) {
+    pub(super) fn revoke_projection(&mut self, effects: &mut Vec<Effect>) {
         if let Some(task) = self.projecting.take() {
+            self.stage = None;
             task.authority.revoked.cancel();
+            effects.push(Effect::RevokeProjection(task));
         }
     }
     pub(super) fn terminal(&self) -> bool {
@@ -75,8 +80,8 @@ impl CallState {
     pub(super) fn blocks_dispatch(&self) -> bool {
         !self.terminal() && !self.final_fact
     }
-    pub(super) fn reset_attempt(&mut self) {
-        self.revoke_projection();
+    pub(super) fn reset_attempt(&mut self, effects: &mut Vec<Effect>) {
+        self.revoke_projection(effects);
         self.attempt += 1;
         self.granted = false;
         self.stopped = false;

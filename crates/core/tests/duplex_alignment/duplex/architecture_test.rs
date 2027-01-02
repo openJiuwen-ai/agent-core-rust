@@ -25,6 +25,21 @@ fn decisions_do_not_invoke_ports_or_other_agents() {
         ] {
             assert!(!body.contains(forbidden), "{name} references {forbidden}");
         }
+        for (call, owner) in [
+            (".prepare_archive(", "archive_context_engine.rs"),
+            (".publish_prepared(", "context_engine.rs"),
+            (".add_messages(", "async_react_loop.rs"),
+        ] {
+            if body.contains(call) {
+                assert_eq!(name, owner, "{name} reached {call}");
+            }
+        }
+        if body.contains(".get_context_window(") {
+            assert!(
+                matches!(name.as_str(), "context_engine.rs" | "context.rs"),
+                "{name} read a window directly"
+            );
+        }
         if decisions.contains(&name.as_str()) {
             for forbidden in [
                 "tokio::spawn",

@@ -11,7 +11,7 @@
 | SDK 调用方 | Java 入口 | 行为 |
 | --- | --- | --- |
 | 会话注册、模型及工具 | `api.session.SessionApi`、`DuplexReActAgent.forSessions`, `sessionloop.SessionEngine.start` | 用 `Definition`、`Bindings` 绑定模型、输出、钩子、匹配器、执行器和回复端口 |
-| 上下文及持久化 | `SessionEngine.context`、`SessionApi.Session.AsyncContextEngine` | 每代独立加载快照，分别读取模型和匹配器窗口，按提交标识持久化和查询回执 |
+| 上下文及持久化 | `SessionEngine.context` / `contextWithArchive`、`SessionApi.Session.AsyncContextEngine` | 每代独立加载快照，分别读取模型和匹配器窗口，按提交标识持久化和查询回执 |
 | 远端委派 | `sessionadapter.A2aCallAdapter`、`A2aIngressAdapter`、`A2aRpcHandler`、`A2aRpcRequest`、`A2aRpcSend`、`A2aRpcPublisher` | 解析路由和请求，按连接键绑定任务，发布进度与终态，处理查询及取消 |
 | 工具发现及执行 | `sessionadapter.McpCallAdapter`、`McpCatalog`、`McpToolDescriptor`、`McpPayload`、`McpResult` | 协商协议、校验目录版本、准备实参、轮询任务及解析返回值 |
 | 宿主 HTTP 和流回调 | `sessionadapter.RpcTransport`、`RpcCallbacks`、`RpcHttpResponse`、`McpHttp`、`A2aHttp`、`A2aHttpRequest`、`foundation.tool.mcp.client.McpHttpWire` | 支持原生 HTTP、宿主同步响应、分块回调和停止操作 |
@@ -42,6 +42,12 @@ var next = session.submit(u2);
 
 `Definition.configJson` 中的 `historyLoadTimeoutMs` 默认 2000 毫秒。若允许必选匹配器自身超时后继续，可配置 `{"requiredMatchers":["guard"],"passOnMatcherTimeout":["guard"]}`，并将 `guard` 注册到 PRE 阶段。显式拒绝和回调异常仍阻止执行。详见 [Rust 会话契约](../../core/duplexagent/duplexagent.md)。
 
+### 阶段端口和异步归档
+
+- 实现 `SessionApi.StageHookProvider` 或 `StageToolProvider` 即可为已有钩子或工具执行器提供阶段接口。每个端口实例只绑定一次，同阶段不会再调用旧接口。`HookContext` 携带作用域、代次、有效期和负载。`metadataKeys()` 仅允许可编辑的业务键，`rail.request.*` 默认透传。
+- `StageTools.afterToolCall` 按投影暂存有序副作用。`confirm` 只应用本次确认的投影，`revoke` 撤销授权，`releaseGroup` 在工具组退役时释放临时绑定。
+- `SessionEngine.contextWithArchive(load, read, prepare, persist, lookup)` 在邮箱外准备完整归档段。回传的 `ArchiveResult` 必须保留请求键、消息身份、顺序和保留元数据。失败或超时时，仍有效的轮次使用完整原稿。`Snapshot.withSegment` 派生新快照，旧历史保持不变。自行实现 `SessionApi.ArchiveEngine` 时，`publishPrepared` 必须保留原历史前缀并一次发布批准的整段，每次写入只调度一次持久化。
+
 ## 会话与回执
 
 1. 以 `SA` 或 `DA` 角色调用 `DuplexReActAgent.forSessions`。`DA` 必须注册回复端口。配置和匹配器名称在启动时校验。定义变更通过 `DuplexReActAgent.reloadDefinition` 发布。
@@ -53,6 +59,12 @@ var next = session.submit(u2);
 单工具委派中，如果 `WORKING` 进度带有可提交的预备文本，Rust 会在本地确认工具结果后再发出进度回执。若终态先到并撤销了仍在处理的进度，宿主只收到终态。没有预备文本的状态消息和多工具组的 `CONTROL` 通知仍然直接转发。
 
 [SessionEngineTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionEngineTest.java) 展示了不连接外部服务的完整宿主装配和释放流程。[SessionAdapterTest](../../../../../../crates/ffi/jni/java-test/com/openjiuwen/jni/SessionAdapterTest.java) 覆盖表达式、目录版本和委派查询。
+
+### MCP 与 A2A
+
+`McpPayload.requestSchema(metadata, tool)` 读取 `_input_schema` 下指定工具的非空 Schema。`McpCallAdapter` 的重载接受单客户端的 `McpTaskStatusMessagePolicy` 和控制凭证提供者 `ControlAuth`。排队标记可定制，任务状态消息原文保留。停止请求使用独立的凭证刷新次数，只有明确的 HTTP 401、尚无结果帧且凭证已更新时才能重试一次。
+
+`RpcTransport.Failure` 按原因分类。对已绑定任务，只有响应流正常提前结束或传输 I/O 中断才允许向原端点回查一次。超时、取消、协议错误、对端拒绝及本地交付失败均不会重放原请求。
 
 ## 验证 SDK 和准备本地金标服务
 
@@ -123,7 +135,8 @@ try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, obser
 - `bind(session, turnId, message, pcm, optionsJson, observer)` 绑定一次输入。文本传非空 `query`，两个音频参数传 `null`。语音在 `message` 中传 `query`（转写文本）和可选的 `utterance_id`，另传整段 PCM16 及含 `fcEndpoint`、`fcModel`、`fcSystemPrompt` 的 JSON。默认采样率为 16000 Hz、单声道。`turnId` 必须非空。绑定不允许跨智能体或跨代使用。
 - 文本与语音都先提交。正式用户轮由 `AsyncReactLoop` 并发启动主模型和 RACE 匹配器。可选重载 `bind(session, turnId, message, pcm, optionsJson, observer, matcher)` 将 `SessionApi.Matcher` 绑定到这次语音输入。传 `null` 时保留原有模型行为。绑定阶段不发起推理，普通文本和工具轮不调用此拒识器。
 - 拒识器须迅速返回异步结果。只有在仲裁时限内返回的无工具静默 `HIT` 可以否决 FC 计划，可用 `DuplexReActAgent.rejectVoice()` 构造答复。异常、超时、`MISS` 和无效命中沿用主模型。拒识提交用户输入和 `<silent/>`，不执行落败的工具计划。宿主保留旧播报和已提交的工具。
-- 本地语音绑定在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+- 本地语音绑定默认在 `Input.attributes` 设置 `duplex.preemptActiveRound=false`。输入立即排队，保留自己的截止时间和合并顺序，不触发对活动推理或待重试输入的抢占。上一轮仅等待工具时可以处理下一句。普通文本和未指定该属性的输入沿用会话默认抢占策略。
+- 连续语音可以在 `optionsJson` 中传入 `"interruptibleTool":"工具名"`。非空名称开启本次输入抢占和 `duplex.rejoinTool`。下一次同名计划可将上次被抢占、未播报的整批终态结果并入同一配置版本的窗口。原截止时间必须晚于窗口按输入时配置延长后的结束时间。重合并保留原截止时间，不重复执行工具。进度、重试和委派不参与重合并。
 - `ObservedSession.evaluate(input)` 仅供显式只读调用，限无 `replyTo` 的 SA 输入。它返回 `Answer`，不提交历史、不执行工具。使用正式拒识器时直接提交，无需预判。
 - `observer` 是同步的 `Function<String,String>`，在原生工作线程执行，不能等待同一会话。`batch.results` 仅包含当前批的 `call_id`、`name`、`output`。文本模式返回 `null` 沿用模型，空串静默，非空字符串作为答复。语音工具事件为 `calls` 和 `result`。`seal` 携带 `source`、`cursor`、`reason`、`text`、`hasTools` 和 `matcher`（获胜匹配器名，可能为空），一次输入可能多次封口。`admitted()` 和 `completed()` 分别报告受理和完成，检查回执的 `status()` 和 `reason()`，正文只消费封口事件。
 - 提交后调用 `session.cancel(new Target("INPUT", request.inputId()), reason)`。超时、取消、拒识、异常和完成时都要关闭端点。结束会话时调用 `session.release(reason)`，实例注销时调用 `agent.close()`。
@@ -131,6 +144,8 @@ try (var endpoint = agent.bind(session, turnId, message, pcm, optionsJson, obser
 两个 Android 示例通过共享宿主选择当前输入、绑定工具回执模板、恢复旧回答并驱动 TTS 和 DVM。升级时需要配套更新宿主和 AAR。
 
 ### 跨实例恢复历史
+
+也可以在首次开启本地会话前调用 `DuplexReActAgent.withHistoryStore(Checkpointer store, UserText texts)` 单独启用实例存储。`store.save`、`recover` 和 `clear` 按作用域键写入、读取和删除 Rust 双工 v1 JSON 字符串，未命中返回 `null`。纯 Java 内核的历史格式不能直接混用。`UserText.resolve(scope, user)` 可并发提供迟到的转写，只影响模型和匹配器本次读取的用户行。返回 `null` 或空白沿用原文。回调不能阻塞或重入当前会话。外部装配、已开启会话或已关闭的实例调用会抛出 `IllegalStateException`。
 
 在 `ReactRuntimeConfig.builder()` 上调用 `enableSessionCheckpoint(true)`，通过 `isSessionCheckpointEnabled()` 查询。默认关闭，关闭时历史随实例释放，`agent.releaseSession(id)` 仍会调用 `Runner.release(id)`。此开关不改变 AgentCommonSDK 提供的上下文端口。
 

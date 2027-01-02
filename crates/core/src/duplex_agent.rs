@@ -17,7 +17,7 @@ mod sessionloop;
 /// 基于单代会话邮箱的双工引擎，供自定义模型、工具和输出适配器使用。
 pub mod session {
     pub use super::session_api::*;
-    pub use super::sessionloop::{Agent, Session, SessionEngine};
+    pub use super::sessionloop::{Agent, Session, SessionEngine, SnapshotRows};
 }
 
 #[path = "duplex_agent/duplex/agent/mod.rs"]

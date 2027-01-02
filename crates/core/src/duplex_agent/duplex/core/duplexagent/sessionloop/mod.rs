@@ -1,4 +1,5 @@
 mod agent_runtime;
+mod archive_context_engine;
 mod async_react_loop;
 mod boundary;
 mod call_state;
@@ -9,6 +10,7 @@ mod deadline_index;
 mod delegation_state;
 mod effect;
 mod effect_executor;
+mod hook_dispatch;
 mod loop_event;
 mod merge_window;
 mod output_buffer;
@@ -24,9 +26,12 @@ mod session_engine;
 mod session_mailbox;
 mod session_state;
 mod settlement;
+mod snapshot_rows;
+mod tool_dispatch;
 mod tool_group;
 mod tool_policy;
 mod values;
 
 pub use agent_runtime::{Agent, Session};
 pub use session_engine::SessionEngine;
+pub use snapshot_rows::SnapshotRows;

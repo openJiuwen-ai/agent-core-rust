@@ -34,6 +34,11 @@ impl MessageCheckpoint {
         })
     }
 
+    /// 绑定本地 Agent 显式提供的存储，不改变默认检查点或宿主会话。
+    pub(crate) fn with_store(store: SharedCheckpointer, key: String) -> Self {
+        Self { store, key }
+    }
+
     /// 同一个键在不同的宿主存储之间相互独立。
     pub(crate) fn same_target(&self, other: &Self) -> bool {
         self.key == other.key && Arc::ptr_eq(&self.store, &other.store)

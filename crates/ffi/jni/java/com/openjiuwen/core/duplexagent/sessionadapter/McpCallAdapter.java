@@ -61,6 +61,16 @@ public final class McpCallAdapter implements Tools {
     }
 
 
+    /** 停止端点的动态鉴权。发送时取得请求头，明确收到 401 后最多刷新一次。 */
+    public record ControlAuth(Supplier<Map<String,String>> headers, BooleanSupplier invalidate) {
+        public ControlAuth {
+            Objects.requireNonNull(headers);
+            Objects.requireNonNull(invalidate);
+        }
+    }
+
+    private final Function<Route,ControlAuth> controlAuth;
+    private final McpTaskStatusMessagePolicy statusMessages;
     private final Map<String,Policy> policies;
     private final Function<Execution,Route> resolver;
     private final Executor workers;
@@ -68,6 +78,21 @@ public final class McpCallAdapter implements Tools {
 
     public McpCallAdapter(Map<String,Policy> policies, Function<Execution,Route> resolver,
                           RpcTransport transport, Executor workers) {
+        this(policies, resolver, transport, workers, McpTaskStatusMessagePolicy.defaults());
+    }
+
+    /** 为该客户端独立配置 working 进度消息策略。 */
+    public McpCallAdapter(Map<String,Policy> policies, Function<Execution,Route> resolver,
+                          RpcTransport transport, Executor workers, McpTaskStatusMessagePolicy statusMessages) {
+        this(policies, resolver, transport, workers, statusMessages, null);
+    }
+
+    /** 停止请求可按路由另选鉴权，刷新次数和凭证与原业务调用隔离。 */
+    public McpCallAdapter(Map<String,Policy> policies, Function<Execution,Route> resolver,
+                          RpcTransport transport, Executor workers, McpTaskStatusMessagePolicy statusMessages,
+                          Function<Route,ControlAuth> controlAuth) {
+        this.statusMessages = Objects.requireNonNull(statusMessages);
+        this.controlAuth = controlAuth;
         this.policies = Map.copyOf(policies);
         this.resolver = resolver;
         this.wire = NativeWire.of(transport);
@@ -178,13 +203,26 @@ public final class McpCallAdapter implements Tools {
             data.put("taskTtlMs", route.taskTtlMs());
             route.stop().ifPresent(stop -> data.put("stop", Map.of("address", stop.address(),
                     "headers", stop.headers(), "name", stop.name(), "arguments", JsonParser.parseString(stop.argumentsJson()))));
-            return JniSession.create("mcpAttempt", (ticket, op, args) -> {
-                if ("rpcTrace".equals(op)) return ProtocolAttempt.observe(args);
-                if ("acceptStop".equals(op)) return CompletableFuture.completedStage(route.stop().orElseThrow()
-                        .accepted().apply(args.get("result").getAsString()));
-                return CompletableFuture.completedStage(channel.report(JniSession.read(args, "report", Report.class)));
-            }, Map.of("wire", wire.key(), "execution", request, "policy", Optional.ofNullable(policy),
-                    "route", data, "tracing", ProtocolAttempt.TRACE), wire);
+            ControlAuth auth = controlAuth == null ? null : Objects.requireNonNull(controlAuth.apply(route));
+            var tokens = List.of(statusMessages.queued(), statusMessages.activeRunning(), statusMessages.activeResumed());
+            return JniSession.create("mcpAttempt", (ticket, op, args) -> callback(op, args, route, auth, channel),
+                    Map.of("wire", wire.key(), "execution", request, "policy", Optional.ofNullable(policy),
+                            "route", data, "tracing", ProtocolAttempt.TRACE, "statusTokens", tokens,
+                            "customTokens", statusMessages != McpTaskStatusMessagePolicy.defaults(),
+                            "controlAuth", auth != null), wire);
         });
+    }
+
+    private CompletionStage<?> callback(String op, JsonObject args, Route route, ControlAuth auth, BoundCall channel) {
+        if ("rpcTrace".equals(op)) return ProtocolAttempt.observe(args);
+        Object result = switch (op) {
+            case "acceptStop" -> route.stop().orElseThrow().accepted().apply(args.get("result").getAsString());
+            case "statusToken" -> statusMessages.tokenExtractor().apply(args.get("message").getAsString());
+            case "controlHeaders" -> auth.headers().get();
+            case "invalidateControl" -> auth.invalidate().getAsBoolean();
+            case "report" -> channel.report(JniSession.read(args, "report", Report.class));
+            default -> throw new IllegalArgumentException("unknown MCP callback");
+        };
+        return CompletableFuture.completedStage(result);
     }
 }

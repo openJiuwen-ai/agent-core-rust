@@ -5,9 +5,11 @@ use super::super::{
     call_state::CallState,
     deadline_index::Kind,
     effect::{Effect, Projection, ReplyTask, Trace},
-    loop_event::Projected,
+    loop_event::{Projected, ProjectionStage},
     merge_window::MergeWindow,
+    pending_input::PendingInput,
     round_state::RoundState,
+    session_state::Window,
     settlement::{self, Action},
     tool_group::ToolGroup,
     tool_policy,
@@ -55,15 +57,22 @@ impl AsyncReactLoop {
     }
 
     pub(super) fn cancel_tool(&mut self, id: &str, reason: &str) -> bool {
-        if !self
-            .state
-            .calls
-            .get(id)
-            .is_some_and(CallState::blocks_dispatch)
-        {
+        let Some(call) = self.state.calls.get(id) else {
+            return false;
+        };
+        if call.terminal() {
             return false;
         }
-        self.cancel_call(id, reason, None);
+        if call.final_fact {
+            // 远端已结束，但投影尚未确认。只撤销本地授权，不能再次取消远端。
+            self.close_answer(id);
+            self.terminal(id);
+            self.diagnostics.record(&mut self.effects, "CANCEL", || {
+                Trace::call(&self.state.calls[id], reason).facts(json!({"projection":true}))
+            });
+        } else {
+            self.cancel_call(id, reason, None);
+        }
         true
     }
 
@@ -77,6 +86,7 @@ impl AsyncReactLoop {
         if !c.blocks_dispatch() || c.phase == CallPhase::CancelRequested {
             return;
         }
+        c.revoke_projection(&mut self.effects);
         if let Some(p) = c.permit {
             self.effects.push(Effect::Cancel(p, reason.into()));
         }
@@ -101,7 +111,7 @@ impl AsyncReactLoop {
 
     fn terminal(&mut self, id: &str) {
         let c = &mut self.state.calls[id];
-        c.revoke_projection();
+        c.revoke_projection(&mut self.effects);
         c.phase = CallPhase::Terminal;
         c.retry_cause = None;
         for k in [Kind::Call, Kind::B2, Kind::Retry] {
@@ -303,20 +313,23 @@ impl AsyncReactLoop {
             && c.execution
                 .as_ref()
                 .is_some_and(|t| t.authority.notify_once());
-        c.revoke_projection();
+        c.revoke_projection(&mut self.effects);
         c.final_fact = terminal;
         if terminal {
             self.state.deadlines.remove(Kind::Retry, id);
             c.retry_cause = None;
             c.phase = CallPhase::InFlight;
         }
+        self.next_projection += 1;
         let task = Arc::new(Projection {
+            id: self.next_projection,
             call,
             fact,
             authority: Authority::new(c.deadline),
             exception,
             progress_reply: progress_reply.map(Box::new),
         });
+        c.stage = Some(ProjectionStage::Projecting);
         c.projecting = Some(task.clone());
         self.effects.push(Effect::Project(task));
     }
@@ -328,7 +341,8 @@ impl AsyncReactLoop {
         let Some(c) = self.state.calls.get_mut(id) else {
             return;
         };
-        if c.projecting.as_ref().is_none_or(|p| !Arc::ptr_eq(p, task))
+        if c.stage != Some(event.stage)
+            || c.projecting.as_ref().is_none_or(|p| !Arc::ptr_eq(p, task))
             || c.terminal()
             || self.now >= c.deadline
             || c.attempt != call.attempt
@@ -343,7 +357,7 @@ impl AsyncReactLoop {
             }
         }
         let Some(mut report) = event.result.clone() else {
-            c.revoke_projection();
+            c.revoke_projection(&mut self.effects);
             if c.final_fact {
                 self.local_failure(id, "工具结果处理失败".into());
             }
@@ -363,10 +377,16 @@ impl AsyncReactLoop {
             return;
         }
         if !event.actions.is_empty() {
+            if event.stage != ProjectionStage::Projecting {
+                return;
+            }
+            c.stage = Some(ProjectionStage::Confirming);
             self.effects.push(Effect::Confirm(event));
             return;
         }
-        c.revoke_projection();
+        task.authority.revoked.cancel();
+        c.projecting = None;
+        c.stage = None;
         if !c.final_fact && c.working {
             return;
         }
@@ -564,17 +584,17 @@ impl AsyncReactLoop {
         }
     }
 
-    pub(super) fn register_window(&mut self, mut group: ToolGroup) {
+    pub(super) fn register_window(&mut self, mut group: ToolGroup, user: Option<&Input>) {
         if let Some(id) = group.members.iter().find(|id| {
             self.state.calls[*id]
                 .strategy
                 .as_ref()
-                .is_some_and(|p| MergeWindow::eligible(&self.state.config, &group.source, p))
+                .is_some_and(|p| MergeWindow::eligible(&group.config, &group.source, p))
         }) {
             group.in_window = true;
             self.state.window_cycle += 1;
             // 开窗时一起固定两个时长。后来的纯文本输入不能改写在途窗口。
-            let config = &self.state.config;
+            let config = &group.config;
             let window = MergeWindow::open(
                 self.state.window_cycle,
                 group.turn,
@@ -583,55 +603,154 @@ impl AsyncReactLoop {
             );
             self.state
                 .deadlines
-                .set(Kind::Window, "window", window.until);
-            self.state.window = Some(window);
+                .set(Kind::Window, &config.version.to_string(), window.until);
+            self.state.windows.insert(
+                config.version,
+                Window {
+                    timing: window,
+                    config: config.clone(),
+                },
+            );
             self.diagnostics.record(&mut self.effects, "WINDOW", || {
                 Trace::call(&self.state.calls[id], Trace::window(window))
                     .facts(json!({"window": window}))
             });
         }
+        if let Some(tool) = user.and_then(|u| u.attributes.get(Input::REJOIN_TOOL)) {
+            self.rejoin_unspoken(&group, tool);
+        }
         self.state.groups.insert(group.id.clone(), group);
     }
 
-    pub(super) fn close_window(&mut self) {
-        if let Some(window) = self.state.window {
-            self.diagnostics
-                .record(&mut self.effects, "WINDOW_CLOSE", || {
-                    let members = self
-                        .state
-                        .groups
-                        .values()
-                        .filter(|group| group.in_window)
-                        .flat_map(|group| &group.members)
-                        .collect::<Vec<_>>();
-                    let placeholder = format!("window-{}", window.cycle);
-                    let mocks = members
-                        .iter()
-                        .filter(|id| {
-                            self.state.calls[**id]
-                                .pending
-                                .as_ref()
-                                .is_some_and(|d| d.key.delivery_id == placeholder)
-                        })
-                        .collect::<Vec<_>>();
-                    let reason = if self.now >= window.until {
-                        "timeout"
-                    } else {
-                        "ready"
-                    };
-                    Trace::new(reason).facts(json!({
-                        "cycle": window.cycle,
-                        "start": window.start,
-                        "until": window.until,
-                        "extended": window.extended,
-                        "members": members,
-                        "placeholders": mocks,
-                        "latestTurn": window.latest_turn
-                    }))
-                });
+    // 仅让同一配置版本下的整批终态回执重入窗口，不派发工具、不提前消费。
+    fn rejoin_unspoken(&mut self, next: &ToolGroup, tool: &str) {
+        let version = next.config.version;
+        let Some(window) = self.state.windows.get(&version) else {
+            return;
+        };
+        if !next.in_window
+            || next.reply.is_some()
+            || tool.trim().is_empty()
+            || next
+                .members
+                .iter()
+                .any(|id| self.state.calls[id].plan.name != tool)
+        {
+            return;
         }
+        let boundary = after(window.timing.until, window.config.extend_ms);
+        let restored: Vec<_> = self
+            .state
+            .inputs
+            .batches()
+            .filter(|b| {
+                b.restored_unspoken
+                    && b.reply.is_none()
+                    && b.deadline > boundary
+                    && b.retry_at.is_none()
+                    && b.attempt == 0
+            })
+            .cloned()
+            .collect();
+        for batch in restored {
+            let Some(groups) = self.rejoin_groups(&batch, tool, version) else {
+                continue;
+            };
+            self.remove_input(&batch);
+            for id in groups {
+                let group = &mut self.state.groups[&id];
+                group.released = false;
+                group.in_window = true;
+                group.restored_deadline = batch.deadline;
+            }
+            self.diagnostics.record(&mut self.effects, "REJOIN", || {
+                Trace::new(&batch.key).facts(json!({"members":batch.members(),"turn":next.turn}))
+            });
+        }
+    }
+
+    fn rejoin_groups(
+        &self,
+        batch: &PendingInput,
+        tool: &str,
+        version: u64,
+    ) -> Option<indexmap::IndexSet<String>> {
+        let mut groups = indexmap::IndexSet::new();
+        let members: std::collections::HashSet<_> = batch.members().iter().collect();
+        for id in batch.members() {
+            let call = self.state.calls.get(id)?;
+            if !call.terminal()
+                || call.following.is_some()
+                || call.pending.as_ref()?.message.progress
+                || call.answer_closed
+                || call.plan.name != tool
+                || !call.strategy.as_ref()?.policy.window_eligible
+            {
+                return None;
+            }
+            if !groups.insert(call.group.clone()) {
+                continue;
+            }
+            let group = self.state.groups.get(&call.group)?;
+            if group.config.version != version
+                || !group.released
+                || group.answer_closed
+                || group.reply.is_some()
+                || group.source != "U"
+                || group.members.iter().any(|k| !members.contains(k))
+            {
+                return None;
+            }
+        }
+        Some(groups)
+    }
+
+    pub(super) fn close_window(&mut self, version: u64) {
+        let Some(current) = self.state.windows.shift_remove(&version) else {
+            return;
+        };
+        let window = current.timing;
+        self.diagnostics
+            .record(&mut self.effects, "WINDOW_CLOSE", || {
+                let members = self
+                    .state
+                    .groups
+                    .values()
+                    .filter(|group| group.in_window_for(version))
+                    .flat_map(|group| &group.members)
+                    .collect::<Vec<_>>();
+                let placeholder = format!("window-{}", window.cycle);
+                let mocks = members
+                    .iter()
+                    .filter(|id| {
+                        self.state.calls[**id]
+                            .pending
+                            .as_ref()
+                            .is_some_and(|d| d.key.delivery_id == placeholder)
+                    })
+                    .collect::<Vec<_>>();
+                let reason = if self.now >= window.until {
+                    "timeout"
+                } else {
+                    "ready"
+                };
+                Trace::new(reason).facts(json!({
+                    "cycle": window.cycle,
+                    "start": window.start,
+                    "until": window.until,
+                    "extended": window.extended,
+                    "members": members,
+                    "placeholders": mocks,
+                    "latestTurn": window.latest_turn
+                }))
+            });
         let mut combined = IndexMap::<Option<String>, Vec<String>>::new();
-        for group in self.state.groups.values_mut().filter(|g| g.in_window) {
+        for group in self
+            .state
+            .groups
+            .values_mut()
+            .filter(|g| g.in_window_for(version))
+        {
             group.in_window = false;
             if group.answer_closed
                 || group.released
@@ -652,46 +771,62 @@ impl AsyncReactLoop {
             );
         }
         for (reply, members) in combined {
-            if let Some(entry) = self.state.inputs.add_batch(members, reply) {
+            if let Some(entry) = self.state.inputs.add_batch(members, reply, &current.config) {
+                // 多次插话仍以最早一批的原始截止时间为上限。
+                entry.deadline = entry
+                    .members()
+                    .iter()
+                    .map(|id| self.state.groups[&self.state.calls[id].group].restored_deadline)
+                    .min()
+                    .unwrap_or(Time::MAX);
+                if entry.deadline < Time::MAX {
+                    self.state
+                        .deadlines
+                        .set(Kind::Input, &entry.key, entry.deadline);
+                }
                 self.diagnostics
                     .record(&mut self.effects, "READY", || Trace::ready(entry));
             }
         }
-        if let Some(w) = self.state.window.take() {
-            log::trace!(
-                "合并窗口结束 cycle={} elapsed_ns={}",
-                w.cycle,
-                self.now.saturating_sub(w.start)
-            );
-        }
-        self.state.deadlines.remove(Kind::Window, "window");
+        log::trace!(
+            "合并窗口结束 cycle={} elapsed_ns={}",
+            window.cycle,
+            self.now.saturating_sub(window.start)
+        );
+        self.state
+            .deadlines
+            .remove(Kind::Window, &version.to_string());
     }
 
     pub(super) fn observe_hold(&mut self, id: &str, previous: Option<DeliveryKey>) {
-        let Some(window) = self.state.window else {
-            return;
-        };
         let Some(call) = self.state.calls.get(id) else {
             return;
         };
         let Some(item) = &call.pending else { return };
-        if previous.as_ref() == Some(&item.key) || !self.state.groups[&call.group].in_window {
+        let Some(group) = self.state.groups.get(&call.group) else {
+            return;
+        };
+        if previous.as_ref() == Some(&item.key) || !group.in_window {
             return;
         }
+        let version = group.config.version;
+        let Some(window) = self.state.windows.get(&version) else {
+            return;
+        };
         self.diagnostics
             .record(&mut self.effects, "WINDOW_HOLD", || {
                 let missing = self
                     .state
                     .groups
                     .values()
-                    .filter(|group| group.in_window)
+                    .filter(|group| group.in_window_for(version))
                     .flat_map(|group| &group.members)
                     .filter(|key| !self.state.calls[*key].satisfied())
                     .collect::<Vec<_>>();
                 let pending_user = self.state.inputs.waiting_user("")
                     || self.state.active.as_ref().is_some_and(RoundState::user);
                 Trace::call(call, "waiting").facts(json!({
-                    "cycle": window.cycle,
+                    "cycle": window.timing.cycle,
                     "missing": missing,
                     "key": item.key,
                     "pendingUser": pending_user
@@ -941,6 +1076,7 @@ impl AsyncReactLoop {
                     },
                 );
             }
+            self.effects.push(Effect::ReleaseGroup(g.id.clone()));
             false
         });
     }
@@ -987,7 +1123,7 @@ impl AsyncReactLoop {
             r.authority.revoked.cancel();
         }
         for c in self.state.calls.values_mut() {
-            c.revoke_projection();
+            c.revoke_projection(&mut self.effects);
         }
         self.state.closed = true;
         self.diagnostics

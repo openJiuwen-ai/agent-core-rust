@@ -2,10 +2,7 @@
 //!
 //! Mirrors Java `com.openjiuwen.core.foundation.tool.mcp.task.McpTaskStatusMessages`.
 //!
-//! All MCP Tasks servers share the same three messages by default. Applications
-//! may override them globally via [`McpTaskStatusMessages::configure`] (e.g. at
-//! bootstrap). Clients gate working progress on the transition away from the
-//! configured queued message.
+//! 静态助手保留进程级配置；双工客户端轮询使用各实例的独立策略。
 
 use std::sync::{OnceLock, RwLock};
 
@@ -34,9 +31,9 @@ fn messages() -> &'static RwLock<StatusMessages> {
 pub struct McpTaskStatusMessages;
 
 impl McpTaskStatusMessages {
-    pub const DEFAULT_QUEUED: &'static str = "任务已受理，正在准备执行环境";
-    pub const DEFAULT_ACTIVE_RUNNING: &'static str = "任务正在执行中";
-    pub const DEFAULT_ACTIVE_RESUMED: &'static str = "已收到用户补充，继续执行任务";
+    pub const DEFAULT_QUEUED: &'static str = "QUEUED";
+    pub const DEFAULT_ACTIVE_RUNNING: &'static str = "ACTIVE_RUNNING";
+    pub const DEFAULT_ACTIVE_RESUMED: &'static str = "ACTIVE_RESUMED";
 
     /// 获取当前排队提示，此状态下抑制工作进度推送。
     pub fn queued_message() -> String {
@@ -53,7 +50,7 @@ impl McpTaskStatusMessages {
         messages().read().unwrap().active_resumed.clone()
     }
 
-    /// Override the shared working-phase messages for all MCP servers.
+    /// 仅配置静态助手使用的状态消息。
     ///
     /// Blank values are ignored so partial updates are supported - mirrors Java
     /// `McpTaskStatusMessages.configure`.
@@ -69,7 +66,7 @@ impl McpTaskStatusMessages {
         );
     }
 
-    /// Restore the built-in default Chinese messages - mirrors Java `resetToDefaults`.
+    /// 恢复内置状态标识。
     pub fn reset_to_defaults() {
         let mut m = messages().write().unwrap();
         m.queued = Self::DEFAULT_QUEUED.to_string();
@@ -77,9 +74,13 @@ impl McpTaskStatusMessages {
         m.active_resumed = Self::DEFAULT_ACTIVE_RESUMED.to_string();
     }
 
-    /// 判断状态消息是否与当前排队提示完全一致。
+    /// 忽略首尾空白和大小写判断排队状态。
     pub fn is_queued(status_message: &str) -> bool {
-        messages().read().unwrap().queued == status_message
+        messages()
+            .read()
+            .unwrap()
+            .queued
+            .eq_ignore_ascii_case(status_message.trim())
     }
 
     /// Whether a `working` task should trigger a working progress event.
@@ -130,11 +131,12 @@ mod tests {
         assert!(McpTaskStatusMessages::is_queued(
             McpTaskStatusMessages::DEFAULT_QUEUED
         ));
+        assert!(McpTaskStatusMessages::is_queued("  qUeUeD\n"));
         assert!(!McpTaskStatusMessages::should_publish_working_progress(
             McpTaskStatusMessages::DEFAULT_QUEUED
         ));
         assert!(McpTaskStatusMessages::should_publish_working_progress(
-            "任务正在执行中"
+            "ACTIVE_RUNNING"
         ));
     }
 

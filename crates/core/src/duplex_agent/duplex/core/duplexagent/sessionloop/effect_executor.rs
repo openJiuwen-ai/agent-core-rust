@@ -5,7 +5,8 @@ use super::{
     capacity_pool::CapacityPool,
     context_engine::ContextEngine,
     effect::{Effect, ExecutionTask, Projection, ReplyTask, SendFrame},
-    loop_event::{LoopEvent, Projected, Stage},
+    hook_dispatch::BoundPorts,
+    loop_event::{LoopEvent, Projected, ProjectionStage, Stage},
     persistence_state,
     round_generator::{ack, RoundGenerator},
     scheduler::Clock,
@@ -68,7 +69,7 @@ pub(super) struct EffectExecutor {
     observed: Shared<BoxFuture<'static, ()>>,
 }
 struct Ports {
-    ports: Arc<Bindings>,
+    ports: Arc<BoundPorts>,
     mailbox: SessionMailbox,
     context: Arc<ContextEngine>,
     generator: RoundGenerator,
@@ -81,7 +82,7 @@ struct Ports {
 
 impl EffectExecutor {
     pub(super) fn new(
-        ports: Arc<Bindings>,
+        ports: Arc<BoundPorts>,
         mailbox: SessionMailbox,
         context: Arc<ContextEngine>,
         clock: Clock,
@@ -170,7 +171,12 @@ impl EffectExecutor {
                                 key.version
                             )
                         },
-                        observer.accepted(&key.group, &key.call_id, key.attempt, key.version),
+                        observer.legacy.accepted(
+                            &key.group,
+                            &key.call_id,
+                            key.attempt,
+                            key.version,
+                        ),
                     )
                     .await;
                 });
@@ -193,7 +199,8 @@ impl EffectExecutor {
             other => {
                 let observe = matches!(
                     other,
-                    Effect::Prepare(..)
+                    Effect::ReleaseGroup(_)
+                        | Effect::Prepare(..)
                         | Effect::Execute(..)
                         | Effect::Generate(..)
                         | Effect::Reply(_)
@@ -204,6 +211,8 @@ impl EffectExecutor {
                     Effect::Reply(_)
                         | Effect::End(..)
                         | Effect::ModelFault(..)
+                        | Effect::ReleaseGroup(_)
+                        | Effect::RevokeProjection(_)
                         | Effect::ToolFault(..)
                 ) || matches!(
                     &other,
@@ -267,6 +276,7 @@ impl Ports {
                     "toolFault",
                     || tool_keys(&call),
                     self.ports.executors[&call.strategy.executor].on_tool_exception(
+                        &call,
                         &boundary::execution(&call, self.clock.now()),
                         evidence,
                         &reason,
@@ -274,12 +284,13 @@ impl Ports {
                 )
                 .await;
             }
-            Effect::Fallback(frozen, reason) => {
+            Effect::Fallback(frozen, reason, authority) => {
                 let epoch = frozen.view.epoch;
                 let result = guarded(self.ports.hooks.failure(
                     frozen.view.clone(),
                     frozen.items.clone(),
                     reason,
+                    authority.live(self.clock),
                 ))
                 .await;
                 self.finish(epoch, Stage::Fallback, result);
@@ -300,9 +311,39 @@ impl Ports {
             Effect::Execute(task) => self.tool(task).await,
             Effect::Project(task) => self.project(task).await,
             Effect::Confirm(event) => self.confirm(event),
+            Effect::RevokeProjection(task) => {
+                let exec = boundary::execution(&task.call, self.clock.now());
+                let port = &self.ports.executors[&task.call.strategy.executor];
+                if std::panic::catch_unwind(AssertUnwindSafe(|| port.revoke(&task, exec))).is_err()
+                {
+                    log::warn!("撤销工具投影失败，编号 {}", task.id);
+                }
+            }
+            Effect::ReleaseGroup(id) => {
+                for adapter in &self.ports.adapters {
+                    if std::panic::catch_unwind(AssertUnwindSafe(|| adapter.release_group(&id)))
+                        .is_err()
+                    {
+                        log::warn!("释放工具组失败");
+                    }
+                }
+            }
             Effect::Reply(task) => self.reply(task).await,
             Effect::End(view, reason) => {
-                let _ = self.ports.output.end(&view, &reason).await;
+                let _ = self.ports.raw.output.end(&view, &reason).await;
+            }
+            Effect::Archive(task) => {
+                let Some(port) = &self.context.archive else {
+                    return;
+                };
+                let result = tokio::select! {
+                    biased;
+                    _ = task.authority.revoked.cancelled() => return,
+                    result = task.prepare(port.as_ref(),self.clock) => result,
+                };
+                if task.authority.valid(self.clock.now()) {
+                    self.mailbox.post(LoopEvent::Archived(task.key, result));
+                }
             }
             Effect::Persist(write, sealed) => {
                 let commit = write.commit_id.clone();
@@ -386,7 +427,7 @@ impl Ports {
         let port = &self.ports.executors[&call.strategy.executor];
         let mut exec = boundary::execution(&call, clock.now());
         let live = Live(Arc::new(move || pool.valid(permit, clock.now())));
-        let result = guarded(port.before_tool_call(&exec, live.clone())).await;
+        let result = guarded(port.before_tool_call(&call, &exec, live.clone())).await;
         if !live.active() {
             return;
         }
@@ -437,7 +478,7 @@ impl Ports {
             report.delivery_id = DeliveryKey::from_wire(&id);
             ack(&id, post_report(&mailbox, &target, report))
         }));
-        match std::panic::catch_unwind(AssertUnwindSafe(|| port.execute(exec, bound))) {
+        match std::panic::catch_unwind(AssertUnwindSafe(|| port.legacy.execute(exec, bound))) {
             Ok(handle) => self.tools.bind(permit, handle),
             Err(_) => {
                 self.tools.unconfirmed(permit);
@@ -466,7 +507,7 @@ impl Ports {
                 task.call.identity.generation,
                 "toolTransport",
                 || tool_keys(&task.call),
-                port.on_tool_exception(&execution, fact.evidence, "TRANSPORT"),
+                port.on_tool_exception(&task.call, &execution, fact.evidence, "TRANSPORT"),
             )
             .await;
             if !live.active() {
@@ -474,13 +515,15 @@ impl Ports {
             }
         }
         let execution = boundary::execution(&task.call, self.clock.now());
-        let projected = guarded(port.after_tool_call(&execution, fact.clone(), live.clone())).await;
+        let projected =
+            guarded(port.after_tool_call(&task, &execution, fact.clone(), live.clone())).await;
         if !live.active() {
             return;
         }
         let (result, actions) = match projected {
             Ok((r, actions))
-                if boundary::valid_report(&r)
+                if actions.keys().all(|key| !key.trim().is_empty())
+                    && boundary::valid_report(&r)
                     && r.evidence == fact.evidence
                     && r.delivery_id == fact.delivery_id
                     && r.version == fact.version
@@ -501,6 +544,7 @@ impl Ports {
             _ => (None, Default::default()),
         };
         self.mailbox.post(LoopEvent::Projected(Projected {
+            stage: ProjectionStage::Projecting,
             task,
             result,
             actions,
@@ -516,19 +560,20 @@ impl Ports {
         let actions = std::mem::take(&mut event.actions);
         if !matches!(
             std::panic::catch_unwind(AssertUnwindSafe(|| port.confirm(
-                &exec,
-                &task.fact.delivery_id,
-                task.fact.version,
-                actions
+                task,
+                exec,
+                actions,
+                task.authority.live(self.clock)
             ))),
             Ok(Ok(()))
         ) {
             event.result = None;
         }
+        event.stage = ProjectionStage::Confirming;
         self.mailbox.post(LoopEvent::Projected(event));
     }
     async fn reply(&self, task: ReplyTask) {
-        let Some(port) = &self.ports.replies else {
+        let Some(port) = &self.ports.raw.replies else {
             return;
         };
         let payload_json = serde_json::json!({
@@ -586,11 +631,13 @@ impl Ports {
             let send = async {
                 if let Some(completion) = frame.completion {
                     self.ports
+                        .raw
                         .output
                         .seal(&frame.view, frame.seq - 1, &completion)
                         .await
                 } else {
                     self.ports
+                        .raw
                         .output
                         .send(&frame.view, frame.seq, frame.text)
                         .await

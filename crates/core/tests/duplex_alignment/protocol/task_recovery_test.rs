@@ -70,6 +70,27 @@ async fn no_terminal_from_another_task_or_ongoing_read() {
 }
 
 #[tokio::test]
+async fn foreign_task_after_submission_is_a_protocol_error_without_artifact_delivery() {
+    let foreign = json!({
+        "id": "foreign",
+        "status": {"state": "TASK_STATE_COMPLETED"},
+        "artifacts": [{"artifactId": "route", "parts": [{"text": "他人任务内容"}]}]
+    });
+    let (wire, facts) = run(vec![submitted()], Some(foreign)).await;
+    assert_eq!(wire.methods(), ["SendStreamingMessage", "GetTask"]);
+    let report = last(&facts);
+    assert_eq!(report.kind, AttemptFailed);
+    assert_eq!(report.evidence, SendEvidence::Unknown);
+    assert_eq!(report.payload_json, r#"{"error":"PROTOCOL_ERROR"}"#);
+    assert!(!report.retryable);
+    assert!(facts
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|r| !r.payload_json.contains("他人任务内容")));
+}
+
+#[tokio::test]
 async fn thin_questions_and_answers_use_only_original_task() {
     for (state_name, kind) in [("INPUT_REQUIRED", NeedsInput), ("COMPLETED", Completed)] {
         let (wire, facts) = run(
@@ -154,7 +175,10 @@ async fn dropped_stream_allows_one_read_but_explicit_rejection_does_not() {
                             .to_string(),
                     );
                 } else {
-                    cb.fail(RpcFailure::new("broken", SendEvidence::Unknown, true));
+                    cb.fail(RpcFailure::classified(
+                        RpcFailureKind::TransportIo,
+                        SendEvidence::Unknown,
+                    ));
                 }
                 Ok(Box::new(|| {}))
             },
@@ -180,5 +204,74 @@ async fn dropped_stream_allows_one_read_but_explicit_rejection_does_not() {
             assert!(r.payload_json.contains("recovered"));
             assert_eq!(reads.load(Ordering::SeqCst), 1);
         }
+    }
+}
+
+#[tokio::test]
+async fn readback_requires_one_complete_unambiguous_task_and_never_masks_protocol_errors() {
+    let good = message("COMPLETED", "answer");
+    for frames in [
+        vec![],
+        vec![good.clone(), good.clone()],
+        vec![json!({"task":{"status":{"state":"COMPLETED"}}})],
+        vec![json!({"id":"t","taskId":"other","status":{"state":"COMPLETED"}})],
+        vec![json!({"id":"t","status":{"state":"TASK_STATE_TASK_STATE_COMPLETED"}})],
+        vec![json!({"id":"t","status":{"state":"COMPLETED","message":"oops"}})],
+        vec![json!({"statusUpdate":{"taskId":"t","status":{"state":"COMPLETED"}}})],
+        vec![json!({"id":"t","status":{"state":42}})],
+        vec![json!({"message":{"parts":[{"text":"unbound"}]}})],
+    ] {
+        let wire = Script::new([frame(state("INPUT_REQUIRED")), Ok(frames)]);
+        let client = A2aCallAdapter::new(
+            HashMap::new(),
+            |_| Ok(A2aRoute::new("nav", address(), json!({}), "go")),
+            wire.clone(),
+        );
+        let (facts, channel) = sink();
+        done(client.execute(execution("x"), channel)).await;
+        let report = last(&facts);
+        assert_eq!(report.kind, AttemptFailed);
+        assert_eq!(report.payload_json, r#"{"error":"PROTOCOL_ERROR"}"#);
+        assert!(!report.retryable);
+        assert_eq!(wire.methods(), ["SendStreamingMessage", "GetTask"]);
+    }
+    let (_, facts) = run(vec![submitted()], Some(json!({"task":good}))).await;
+    assert_eq!(last(&facts).kind, Completed);
+}
+
+#[tokio::test]
+async fn timeout_cancellation_and_local_failures_are_not_lost_streams() {
+    for kind in [
+        RpcFailureKind::Timeout,
+        RpcFailureKind::Cancelled,
+        RpcFailureKind::Interrupted,
+        RpcFailureKind::Unknown,
+        RpcFailureKind::ProtocolError,
+        RpcFailureKind::DeliveryFailed,
+    ] {
+        let transport = A2aHttp::bind(
+            |_| panic!("unexpected GetTask"),
+            move |_, cb| {
+                cb.data(json!({"result":submitted()}).to_string());
+                cb.fail(RpcFailure::classified(kind, SendEvidence::Unknown));
+                Ok(Box::new(|| {}))
+            },
+        );
+        let client = A2aCallAdapter::new(
+            HashMap::new(),
+            |_| Ok(A2aRoute::new("nav", address(), json!({}), "go")),
+            transport,
+        );
+        let (facts, channel) = sink();
+        done(client.execute(execution("one"), channel)).await;
+        let report = last(&facts);
+        assert_eq!(report.kind, AttemptFailed);
+        assert_eq!(
+            serde_json::from_str::<Value>(&report.payload_json).unwrap(),
+            RpcFailure::classified(kind, SendEvidence::Unknown)
+                .payload
+                .unwrap()
+        );
+        assert!(!report.retryable);
     }
 }

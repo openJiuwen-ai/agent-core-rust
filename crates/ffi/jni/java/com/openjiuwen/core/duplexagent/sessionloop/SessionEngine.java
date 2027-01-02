@@ -22,6 +22,16 @@ public final class SessionEngine {
         return new ContextPorts(load, read, process, persist, lookup);
     }
 
+    /** 在邮箱外先准备整段归档，Rust 校验身份、期限与元数据后才发布及持久化。 */
+    public static ArchiveEngine contextWithArchive(
+            LongFunction<CompletionStage<Snapshot>> load,
+            BiFunction<RoundInput,String,CompletionStage<List<Message>>> read,
+            Function<ArchiveRequest,CompletionStage<ArchiveResult>> prepare,
+            Function<Write,CompletionStage<Map<String,Receipt>>> persist,
+            Function<String,CompletionStage<Map<String,Receipt>>> lookup) {
+        return new ContextPorts.Archiving(load, read, prepare, persist, lookup);
+    }
+
     /** 每个 Agent 独占一组端口。调用方应在注销时等待 stop 完成。 */
     public static Agent start(Definition definition, Bindings bindings) {
         Objects.requireNonNull(definition);
@@ -29,7 +39,8 @@ public final class SessionEngine {
         return new NativeAgent(JniSession.create("agent", ports, Map.of(
                 "definition", definition, "tracing", ports.tracing(),
                 "receiptBoundary", bindings.receiptBoundary(), "matchers", bindings.matchers().keySet(),
-                "executors", bindings.executors().keySet(), "replies", bindings.replies().isPresent())));
+                "executors", ports.executors(), "metadataKeys", ports.metadataKeys(),
+                "replies", bindings.replies().isPresent())));
     }
 
     // ANDROID_PROFILE_END

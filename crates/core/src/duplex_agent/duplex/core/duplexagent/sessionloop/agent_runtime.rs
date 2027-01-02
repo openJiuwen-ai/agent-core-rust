@@ -7,6 +7,7 @@ use super::{
     context_engine::ContextEngine,
     effect::Effect,
     effect_executor::{diagnostic, observe, EffectExecutor, Prepared},
+    hook_dispatch::{BoundPorts, HookDispatch},
     loop_event::{Envelope, LoopEvent},
     scheduler::Clock,
     session_mailbox::{Observer, SessionMailbox},
@@ -29,7 +30,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 // Value 默认保留最后一个同名字段，配置必须拒绝这种不确定性，包括嵌套的工具时限。
-struct Unique(Value);
+pub(super) struct Unique(pub(super) Value);
 impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct Read;
@@ -261,7 +262,7 @@ struct AgentRuntime {
     id: String,
     instance: String,
     boundary: ReceiptBoundary,
-    ports: Arc<Bindings>,
+    ports: Arc<BoundPorts>,
     registry: Mutex<Registry>,
     observer: Option<Observer>,
     clock: Clock,
@@ -294,6 +295,7 @@ impl Agent {
     ) -> PortResult<Self> {
         let id = definition.agent_id.clone();
         let published = validate(definition, &ports, 1)?;
+        let ports = BoundPorts::bind(ports)?;
         let registry = Registry {
             config: published.config,
             generation: 0,
@@ -323,10 +325,10 @@ impl Agent {
     pub fn reload_definition(&self, next: Definition) -> Receipt {
         let mut state = self.0.lock();
         let version = state.config.version;
-        if state.stopping || next.agent_id != self.0.id {
+        if state.stopping || next.agent_id != self.0.id || state.config.da != (next.role == "DA") {
             return Receipt::new(next.agent_id, "REJECTED", "scope", version);
         }
-        let published = match validate(next, &self.0.ports, version + 1) {
+        let published = match validate(next, &self.0.ports.raw, version + 1) {
             Ok(v) => v,
             Err(e) => return Receipt::new(&self.0.id, "FAILED", e.to_string(), version),
         };
@@ -340,7 +342,7 @@ impl Agent {
         if tenant.trim().is_empty() || source.trim().is_empty() {
             return Receipt::new(source, "REJECTED", "catalog identity", 0);
         }
-        let Some(executor) = self.0.ports.executors.get(source) else {
+        let Some(executor) = self.0.ports.raw.executors.get(source) else {
             return Receipt::new(source, "REJECTED", "no catalog", 0);
         };
         if self.0.lock().stopping {
@@ -523,6 +525,7 @@ struct Pending {
     admitted: watch::Sender<Option<Receipt>>,
     completed: watch::Sender<Option<Receipt>>,
     prepared: Option<Prepared>,
+    preparing: CancellationToken,
 }
 impl Pending {
     fn new(input: Input) -> Self {
@@ -532,6 +535,7 @@ impl Pending {
             admitted: watch::channel(None).0,
             completed: watch::channel(None).0,
             prepared: None,
+            preparing: CancellationToken::new(),
         }
     }
     fn receipt(&self) -> RequestReceipt {
@@ -541,17 +545,17 @@ impl Pending {
             completed: self.completed.subscribe(),
         }
     }
-    fn begin(&mut self, identity: Arc<Identity>, config: &Config, hooks: Arc<dyn Hooks>) {
+    fn begin(&mut self, identity: Arc<Identity>, config: &Config, hooks: Arc<HookDispatch>) {
         let (tx, rx) = watch::channel(None);
         self.prepared = Some(rx);
         let original = self.input.clone();
-        let budget = original
-            .remaining
-            .min(Duration::from_millis(config.prepare_ms))
-            .max(Duration::from_millis(1));
+        let budget = Duration::from_millis(original.remaining_ms().min(config.prepare_ms));
+        let preparing = self.preparing.clone();
+        let guard = preparing.clone().drop_guard();
         tokio::spawn(async move {
+            let live = Live(Arc::new(move || !preparing.is_cancelled()));
             let prepare =
-                hooks.before_invoke(&identity.scope, identity.generation, original.clone());
+                hooks.before_invoke(&identity.scope, identity.generation, original.clone(), live);
             let effective = match tokio::time::timeout(
                 budget,
                 AssertUnwindSafe(prepare).catch_unwind(),
@@ -571,6 +575,7 @@ impl Pending {
                 }
                 _ => original,
             };
+            drop(guard);
             tx.send_replace(Some(effective));
         });
     }
@@ -578,7 +583,7 @@ impl Pending {
         &mut self,
         receipt: Receipt,
         identity: &Arc<Identity>,
-        hooks: Option<Arc<dyn Hooks>>,
+        hooks: Option<Arc<HookDispatch>>,
         await_follow_ups: bool,
     ) {
         if self.completed.borrow().is_some() || self.committed_version.is_some() {
@@ -590,6 +595,7 @@ impl Pending {
         if receipt.status == "ADMITTED" {
             return;
         }
+        self.preparing.cancel();
         // 业务提交仍触发原有 Rail。需要完整结果时，仅推迟同一个 completed 回执。
         if await_follow_ups && receipt.status == "COMMITTED" {
             self.committed_version = Some(receipt.version);
@@ -622,6 +628,8 @@ impl Pending {
 #[derive(Default)]
 struct Requests {
     inputs: HashMap<String, Pending>,
+    // 已结束的请求只保留可重放的回执，不再持有正文、属性和准备任务。
+    receipts: HashMap<String, RequestReceipt>,
     cancel_id: u64,
     cancels: HashMap<u64, oneshot::Sender<Receipt>>,
 }
@@ -661,7 +669,7 @@ impl Slot {
         initial: Attributes,
         catalog: Arc<Catalog>,
         rx: mpsc::UnboundedReceiver<Envelope>,
-        ports: Arc<Bindings>,
+        ports: Arc<BoundPorts>,
         clock: Clock,
         models: CapacityPool,
         tools: CapacityPool,
@@ -673,7 +681,7 @@ impl Slot {
             .get("minRevision")
             .map_or(Ok(0), |s| s.parse::<u64>())
             .map_err(|_| PortError::invalid("minRevision"))?;
-        let port = (ports.context_factory)(&self.identity.scope, self.identity.generation);
+        let port = (ports.raw.context_factory)(&self.identity.scope, self.identity.generation);
         let loaded = tokio::select! {
             biased;
             _ = self.closing.cancelled() => None,
@@ -742,17 +750,22 @@ impl Slot {
                             }
                         }
                         Effect::Response(r) => {
-                            if let Some(input) = self.requests().inputs.get_mut(&r.id) {
+                            let mut requests = self.requests();
+                            let id = r.id.clone();
+                            if let Some(input) = requests.inputs.get_mut(&id) {
                                 input.complete(
                                     r,
                                     &self.identity,
                                     Some(ports.hooks.clone()),
                                     self.await_follow_ups,
                                 );
+                                if input.completed.borrow().is_some() {
+                                    requests.inputs.remove(&id);
+                                }
                             }
                         }
                         Effect::Settled(r) => {
-                            if let Some(input) = self.requests().inputs.get_mut(&r.id) {
+                            if let Some(mut input) = self.requests().inputs.remove(&r.id) {
                                 if input.committed_version.take().is_some() {
                                     input.completed.send_replace(Some(r));
                                 }
@@ -885,7 +898,7 @@ impl Session {
     ///
     /// # Errors
     /// DA 会话、非法输入、会话关闭、预算耗尽或模型执行失败时返回端口错误。
-    pub async fn evaluate(&self, input: Input) -> PortResult<Answer> {
+    pub async fn evaluate(&self, mut input: Input) -> PortResult<Answer> {
         if self.slot.config.da
             || input.reply_to.is_some()
             || input.input_id.trim().is_empty()
@@ -895,10 +908,9 @@ impl Session {
                 "expected SA input with remaining budget",
             ));
         }
+        input.attributes = self._owner.0.ports.hooks.metadata(&input.attributes);
         let clock = self._owner.0.clock;
-        let deadline = clock
-            .now()
-            .saturating_add(input.remaining.as_nanos().min(u64::MAX as u128) as u64);
+        let deadline = after(clock.now(), input.remaining_ms());
         let evaluation = async {
             self.ready().await?;
             let (tx, rx) = oneshot::channel();
@@ -971,8 +983,8 @@ impl Session {
                 completed: rx,
             };
         }
-        if let Some(pending) = requests.inputs.get(&id) {
-            return pending.receipt();
+        if let Some(receipt) = requests.receipts.get(&id) {
+            return receipt.clone();
         }
         let mut pending = Pending::new(input.clone());
         let receipt = pending.receipt();
@@ -984,7 +996,10 @@ impl Session {
                 false,
             );
         }
-        requests.inputs.insert(id, pending);
+        requests.receipts.insert(id.clone(), receipt.clone());
+        if pending.completed.borrow().is_none() {
+            requests.inputs.insert(id, pending);
+        }
         receipt
     }
     /// 取消指定输入、调用或委派。已完成和未知目标返回 REJECTED。
@@ -1019,5 +1034,255 @@ impl Session {
     /// 仅等待终态，包括委派会话的空闲回收。
     pub async fn released(&self) -> Receipt {
         self.slot.released().await
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use async_trait::async_trait;
+
+    struct Ports {
+        requests: mpsc::UnboundedSender<(RoundInput, FrameSink)>,
+        tools: mpsc::UnboundedSender<(String, BoundCall)>,
+    }
+
+    impl Model for Ports {
+        fn generate(&self, input: RoundInput, sink: FrameSink) -> Handle {
+            self.requests.send((input, sink)).unwrap();
+            Handle::spawn(|stop| async move { stop.cancelled().await })
+        }
+    }
+
+    #[async_trait]
+    impl Output for Ports {
+        async fn send(&self, view: &View, _: u64, _: String) -> PortResult<Receipt> {
+            Ok(Receipt::applied(&view.origin_id, view.revision))
+        }
+    }
+
+    #[async_trait]
+    impl Tools for Ports {
+        async fn refresh(&self, _: &str, _: &str) -> PortResult<HashMap<String, Policy>> {
+            let policy = Policy {
+                window_eligible: true,
+                progress_allowed: true,
+                ..Default::default()
+            };
+            Ok(HashMap::from([("local".into(), policy)]))
+        }
+
+        fn execute(&self, exec: Execution, bound: BoundCall) -> Handle {
+            self.tools.send((exec.call.call_id, bound)).unwrap();
+            Handle::spawn(|stop| async move { stop.cancelled().await })
+        }
+    }
+
+    fn definition(extend_ms: u64) -> Definition {
+        Definition {
+            agent_id: "agent".into(),
+            role: "SA".into(),
+            config_json: serde_json::json!({
+                "mergeJudgmentEnabled": true, "mergeWaitMs": 4000,
+                "mergeWindowExtendMs": extend_ms, "roundMs": 7000
+            })
+            .to_string(),
+            pre: vec![],
+            race: vec![],
+        }
+    }
+
+    struct Scenario {
+        agent: Agent,
+        session: Session,
+        requests: mpsc::UnboundedReceiver<(RoundInput, FrameSink)>,
+        tools: mpsc::UnboundedReceiver<(String, BoundCall)>,
+        receipts: Vec<RequestReceipt>,
+    }
+
+    impl Scenario {
+        async fn new() -> Self {
+            let (tx, requests) = mpsc::unbounded_channel();
+            let (tools_tx, tools) = mpsc::unbounded_channel();
+            let ports = Arc::new(Ports {
+                requests: tx,
+                tools: tools_tx,
+            });
+            let mut bindings = Bindings::new(ports.clone(), ports.clone());
+            bindings.executors.insert("local".into(), ports);
+            let agent = Agent::start(
+                definition(2000),
+                bindings,
+                ReceiptBoundary::AfterFollowUps,
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                agent.refresh_capabilities("tenant", "local").await.status,
+                "APPLIED"
+            );
+            let scope = Scope {
+                tenant_id: "tenant".into(),
+                agent_id: "agent".into(),
+                device_id: "device".into(),
+                session_id: "session".into(),
+            };
+            let session = agent.open_session(scope, Attributes::new()).await.unwrap();
+            Self {
+                agent,
+                session,
+                requests,
+                tools,
+                receipts: vec![],
+            }
+        }
+
+        fn reconfigure(&self, extend_ms: u64) {
+            assert_eq!(
+                self.agent.reload_definition(definition(extend_ms)).version,
+                2
+            );
+            // 正式重载只影响新会话。与 Java WindowTest 一样，单独向原邮箱注入新版本。
+            let config = self.agent.0.lock().config.clone();
+            assert!(self
+                .session
+                .slot
+                .mailbox
+                .post(LoopEvent::Reconfigured(config)));
+        }
+
+        async fn user(&mut self, id: &str, version: u64) -> FrameSink {
+            let receipt = self.session.submit(Input {
+                input_id: id.into(),
+                text: id.into(),
+                reply_to: None,
+                remaining: Duration::from_secs(60),
+                attributes: Attributes::from([(Input::REJOIN_TOOL.into(), "local".into())]),
+            });
+            self.receipts.push(receipt);
+            let (request, sink) = self.next_request().await;
+            assert_eq!(request.view.origin_id, id);
+            assert_eq!(request.view.definition_version, version);
+            sink
+        }
+
+        async fn next_request(&mut self) -> (RoundInput, FrameSink) {
+            tokio::time::timeout(Duration::from_secs(10), self.requests.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+
+        async fn complete_tool(&mut self, id: &str) {
+            let (call, bound) = self.tools.recv().await.unwrap();
+            assert_eq!(call, id);
+            let report = Report {
+                evidence: SendEvidence::Sent,
+                ..Report::new(ReportKind::Completed, "done", id)
+            };
+            assert_eq!(bound.report(report).status, "ACCEPTED");
+        }
+
+        async fn results(&mut self, ids: &[&str], version: u64) -> FrameSink {
+            let (request, sink) = self.next_request().await;
+            assert_eq!(request.view.source, "T");
+            assert_eq!(request.view.definition_version, version);
+            assert_eq!(
+                request
+                    .input
+                    .iter()
+                    .map(|m| m.call_id.as_deref().unwrap())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            sink
+        }
+
+        async fn unspoken_batch() -> Self {
+            let mut s = Self::new().await;
+            plan(s.user("u1", 1).await, "first");
+            s.complete_tool("first").await;
+            s.results(&["first"], 1).await;
+            s
+        }
+
+        async fn assert_history(self, expected: &str) {
+            for receipt in &self.receipts {
+                assert_eq!(receipt.completed().await.status, "COMMITTED");
+            }
+            let rows = self.session.history().await;
+            let roles: String = rows.iter().map(|m| m.role.as_str()).collect();
+            assert_eq!(roles, expected);
+            assert!(self.tools.is_empty());
+            self.agent.stop("CANCEL").await;
+        }
+    }
+
+    fn plan(sink: FrameSink, id: &str) {
+        let call = Call {
+            call_id: id.into(),
+            name: "local".into(),
+            arguments_json: "{}".into(),
+        };
+        finish(
+            sink,
+            Answer {
+                calls: vec![call],
+                ..Default::default()
+            },
+        );
+    }
+
+    fn finish(sink: FrameSink, answer: Answer) {
+        let frame = Frame {
+            seq: 1,
+            final_answer: Some(answer),
+            ..Default::default()
+        };
+        assert_eq!(sink.accept(frame).status, "ACCEPTED");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_window_keeps_restored_batch_from_prior_version_separate() {
+        let mut s = Scenario::unspoken_batch().await;
+        s.reconfigure(2000);
+        plan(s.user("u2", 2).await, "second");
+        s.complete_tool("second").await;
+        finish(s.results(&["first"], 1).await, Answer::default());
+        finish(s.results(&["second"], 2).await, Answer::default());
+        s.assert_history("UAUATATA").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejoin_uses_window_and_extension_pinned_at_input() {
+        let mut s = Scenario::unspoken_batch().await;
+        let second = s.user("u2", 1).await;
+        // 原始 7 秒预算覆盖 4 + 2 秒，但无法覆盖新版的 4 + 5 秒。
+        s.reconfigure(5000);
+        plan(second, "second");
+        s.complete_tool("second").await;
+        finish(s.results(&["first", "second"], 1).await, Answer::default());
+        s.assert_history("UAUATTA").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overlapping_versions_extend_and_close_independently() {
+        let mut s = Scenario::new().await;
+        let start = tokio::time::Instant::now();
+        plan(s.user("u1", 1).await, "first");
+        let (first, _held_first) = s.tools.recv().await.unwrap();
+        assert_eq!(first, "first");
+        s.reconfigure(5000);
+        plan(s.user("u2", 2).await, "second");
+        let (second, _held_second) = s.tools.recv().await.unwrap();
+        assert_eq!(second, "second");
+
+        // 两组均未返回，虚拟时钟分别推进到各自的占位结算时间。
+        let first = s.results(&["first"], 1).await;
+        assert_eq!(start.elapsed().as_secs(), 6);
+        finish(first, Answer::default());
+        s.results(&["second"], 2).await;
+        assert_eq!(start.elapsed().as_secs(), 9);
+        s.agent.stop("CANCEL").await;
     }
 }

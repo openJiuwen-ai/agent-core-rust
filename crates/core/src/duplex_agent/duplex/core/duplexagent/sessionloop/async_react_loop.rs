@@ -3,6 +3,7 @@
 
 use super::{
     super::session_api::*,
+    archive_context_engine::{Approval, ArchiveTask},
     call_state::CallState,
     commit_draft::{CommitDraft, Conflict},
     context_engine::ContextEngine,
@@ -12,7 +13,7 @@ use super::{
     merge_window::{MergeWindow, Missing},
     pending_input::PendingInput,
     preemption::{self, Disposition},
-    round_state::{Phase, RoundState},
+    round_state::{Phase, Proposal, RoundState},
     session_state::SessionState,
     settlement::{self, Release},
     tool_group::ToolGroup,
@@ -20,7 +21,7 @@ use super::{
     values::*,
 };
 use serde_json::json;
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 // 文件名与 Java 同包类对应。作为循环的私有子模块，两个实现无需向邮箱暴露可变状态。
@@ -37,6 +38,8 @@ pub(super) struct AsyncReactLoop {
     await_follow_ups: bool,
     now: Time,
     seq: u64,
+    next_projection: u64,
+    next_proposal: u64,
 }
 
 impl AsyncReactLoop {
@@ -54,6 +57,8 @@ impl AsyncReactLoop {
             await_follow_ups,
             now: 0,
             seq: 0,
+            next_projection: 0,
+            next_proposal: 0,
         }
     }
 
@@ -61,7 +66,7 @@ impl AsyncReactLoop {
         self.diagnostics.receive(envelope.seq, envelope.at);
         self.now = envelope.at;
         self.seq = envelope.seq;
-        let reported = if self.diagnostics.enabled() && self.state.window.is_some() {
+        let reported = if self.diagnostics.enabled() && !self.state.windows.is_empty() {
             let call = match &envelope.event {
                 LoopEvent::Reported(call, ..) => Some(call),
                 LoopEvent::Projected(event) => Some(&event.task.call),
@@ -168,7 +173,7 @@ impl AsyncReactLoop {
         let cancelled = applied || !members.is_empty();
         for member in members {
             self.close_answer(&member);
-            self.cancel_call(&member, reason, None);
+            self.cancel_tool(&member, reason);
         }
         if let Some(receipt) = self
             .state
@@ -218,7 +223,11 @@ impl AsyncReactLoop {
                     output_target: state.identity.scope.session_id.clone(),
                     segment_seq: 0,
                     history: state.snapshot.history.clone(),
-                    environment: Attributes::from([("inputId".into(), input.input_id.clone())]),
+                    environment: {
+                        let mut env = input.attributes;
+                        env.insert("inputId".into(), input.input_id.clone());
+                        env
+                    },
                 };
                 let frozen = Frozen {
                     view,
@@ -232,8 +241,10 @@ impl AsyncReactLoop {
             }
             #[cfg(test)]
             History(reply) => {
-                let _ = reply.send(self.state.snapshot.history.clone());
+                let _ = reply.send(self.state.snapshot.history.clone().into());
             }
+            #[cfg(test)]
+            Reconfigured(config) => self.state.config = config,
             Input(input) => self.arrival(input),
             Cancel(req, target, reason) => {
                 let applied = self.cancel(&target, &reason);
@@ -281,6 +292,7 @@ impl AsyncReactLoop {
             Stopped(p) => self.on_stopped(p),
             Reported(call, report, digest) => self.record(call, report, digest),
             Projected(projection) => self.projected(projection),
+            Archived(key, result) => self.with_active(|this, r| this.archived(r, &key, result)),
             Sent(target, epoch, seq, status) => self.on_sent(&target, epoch, seq, status),
             Persisted(commit, revision, confirmed) => {
                 self.on_persisted(&commit, revision, confirmed)
@@ -366,7 +378,7 @@ impl AsyncReactLoop {
             generation: s.identity.generation,
             epoch,
             revision: s.snapshot.revision,
-            definition_version: s.config.version,
+            definition_version: input.config.version,
             catalog_revision: s.catalog.revision,
             source: if input.user().is_some() { "U" } else { "T" }.into(),
             origin_id: input
@@ -396,9 +408,7 @@ impl AsyncReactLoop {
             return;
         }
         self.state.deadlines.remove(Kind::Input, &input.key);
-        input.deadline = input
-            .deadline
-            .min(after(self.now, self.state.config.round_ms));
+        input.deadline = input.deadline.min(after(self.now, input.config.round_ms));
         self.state.inputs.get_mut(&input.key).unwrap().deadline = input.deadline;
         let mut env = self.state.snapshot.environment.clone();
         for (k, v) in &self.state.snapshot.references {
@@ -410,7 +420,7 @@ impl AsyncReactLoop {
             env.remove("annotateInterrupt");
             env.insert(
                 "awaitingToolAnswer".into(),
-                (user.awaiting_tool_answer && !self.state.config.interrupt_prefix.is_empty())
+                (user.awaiting_tool_answer && !input.config.interrupt_prefix.is_empty())
                     .to_string(),
             );
             if input.attempt == 0 {
@@ -441,9 +451,7 @@ impl AsyncReactLoop {
             env.insert("persist.environment.writer".into(), writer.clone());
         }
         let view = self.view(&input, self.state.epoch, self.state.segment, env);
-        let until = input
-            .deadline
-            .min(after(self.now, self.state.config.prepare_ms));
+        let until = input.deadline.min(after(self.now, input.config.prepare_ms));
         let mut round = RoundState::new(view, input, self.state.catalog.clone(), commit, until);
         self.diagnostics.record(&mut self.effects, "SELECT", || {
             Trace::round(&round, format!("attempt={}", round.input.attempt))
@@ -468,7 +476,7 @@ impl AsyncReactLoop {
                 r.stage_deadline = r
                     .input
                     .deadline
-                    .min(after(self.now, self.state.config.capacity_ms));
+                    .min(after(self.now, r.input.config.capacity_ms));
                 self.effects.push(Effect::Reserve(p));
             }
         } else if r.phase == Phase::WaitModel && r.granted {
@@ -499,7 +507,7 @@ impl AsyncReactLoop {
                     .get("annotateInterrupt")
                     .is_some_and(|v| v == "true");
             let prefix = if user.answering_tools || annotated {
-                self.state.config.interrupt_prefix.as_str()
+                r.input.config.interrupt_prefix.as_str()
             } else {
                 ""
             };
@@ -570,6 +578,9 @@ impl AsyncReactLoop {
     }
 
     fn challenge(&mut self, r: &mut RoundState) {
+        if r.phase == Phase::Archiving {
+            return;
+        }
         if !self.state.inputs.has_challenger(&r.input.key) {
             if r.protect_until.take().is_some() {
                 self.state.deadlines.remove(Kind::Protect, "protect");
@@ -605,6 +616,10 @@ impl AsyncReactLoop {
     fn interrupt(&mut self, r: &mut RoundState, reason: &str, by_user: bool) {
         self.diagnostics
             .record(&mut self.effects, "INTERRUPT", || Trace::round(r, reason));
+        if r.phase == Phase::Archiving {
+            self.fail(r, "CANCELLED", reason);
+            return;
+        }
         r.interrupted_by = reason.into();
         match preemption::interruption(r.user(), r.output.cursor > 0, by_user) {
             Disposition::Truncate => {
@@ -619,7 +634,12 @@ impl AsyncReactLoop {
                     true,
                 );
             }
-            Disposition::Restore => self.revoke(r),
+            Disposition::Restore => {
+                if let Some(batch) = self.state.inputs.get_mut(&r.input.key) {
+                    batch.restored_unspoken = r.frozen.is_some() && !r.claimed.is_empty();
+                }
+                self.revoke(r);
+            }
             Disposition::End => self.fail(r, "CANCELLED", reason),
         }
     }
@@ -629,26 +649,104 @@ impl AsyncReactLoop {
         self.state.deadlines.remove(Kind::Protect, "protect");
         self.state.deadlines.remove(Kind::Round, "active");
         r.authority.revoked.cancel();
+        r.proposal = None;
+        if matches!(r.phase, Phase::Finalizing | Phase::Archiving)
+            && !self.state.commits.contains_key(&r.commit)
+        {
+            self.effects.push(Effect::ReleaseGroup(r.commit.clone()));
+        }
         r.phase = Phase::Ended;
     }
 
+    fn request_archive(
+        &mut self,
+        r: &mut RoundState,
+        draft: CommitDraft,
+        interrupted: bool,
+        notify_interruption: bool,
+    ) {
+        if self.now >= r.input.deadline {
+            return self.fail(r, "FAILED", "ROUND_TIMEOUT");
+        }
+        self.clear_candidates(r);
+        self.state.deadlines.remove(Kind::Protect, "protect");
+        r.protect_until = None;
+        self.next_proposal += 1;
+        let key = Arc::new(ArchiveKey {
+            scope: r.view.scope.clone(),
+            generation: r.view.generation,
+            epoch: r.view.epoch,
+            commit_id: r.commit.clone(),
+            base_revision: r.view.revision,
+            proposal: self.next_proposal,
+            definition_version: r.view.definition_version,
+        });
+        r.proposal = Some(Proposal {
+            key: key.clone(),
+            original: draft.answer,
+            interrupted,
+            notify_interruption,
+        });
+        r.phase = Phase::Archiving;
+        r.stage_deadline = r
+            .input
+            .deadline
+            .min(after(self.now, self.state.config.after_ms));
+        self.effects.push(Effect::Archive(Box::new(ArchiveTask {
+            key,
+            draft: draft.write,
+            origin: r.view.clone(),
+            authority: r.begin(),
+        })));
+    }
+
+    fn archived(&mut self, r: &mut RoundState, key: &ArchiveKey, result: Approval) {
+        let Some(proposal) = &r.proposal else { return };
+        if *proposal.key != *key || r.authority.revoked.is_cancelled() {
+            return;
+        }
+        r.authority.revoked.cancel();
+        if self.now >= r.input.deadline {
+            return self.fail(r, "FAILED", "ROUND_TIMEOUT");
+        }
+        if self.state.snapshot.revision != key.base_revision
+            || r.view.definition_version != key.definition_version
+            || self.state.inputs.get(&r.input.key).is_none()
+        {
+            return self.fail(r, "FAILED", "ARCHIVE_CONFLICT");
+        }
+        let proposal = r.proposal.take().expect("checked proposal");
+        self.publish_round(
+            r,
+            proposal.original,
+            proposal.interrupted,
+            proposal.notify_interruption,
+            Some(result),
+        );
+    }
+
     fn commit_round(&mut self, r: &mut RoundState, answer: Answer, interrupted: bool) {
-        if let Some(&(index, silent)) = self.state.commits.get(&r.commit) {
-            let row = &self.state.snapshot.history[index];
+        if r.proposal.is_some() {
+            return;
+        }
+        let notify = interrupted && !(r.phase == Phase::Finalizing && r.interrupted_by == "DENIED");
+        self.publish_round(r, answer, interrupted, notify, None);
+    }
+
+    fn publish_round(
+        &mut self,
+        r: &mut RoundState,
+        answer: Answer,
+        interrupted: bool,
+        notify_interruption: bool,
+        approval: Option<Approval>,
+    ) {
+        if let Some(receipt) = self.state.commits.get(&r.commit) {
+            let duplicate = receipt.matches(&self.state.snapshot, &answer);
             self.diagnostics.record(&mut self.effects, "REPLAY", || {
-                Trace::round(
-                    r,
-                    if silent == answer.silent
-                        && row.content == answer.text
-                        && row.calls == answer.calls
-                    {
-                        "DUPLICATE"
-                    } else {
-                        "CONFLICT"
-                    },
-                )
+                Trace::round(r, if duplicate { "DUPLICATE" } else { "CONFLICT" })
             });
-            if silent != answer.silent || row.content != answer.text || row.calls != answer.calls {
+            if !duplicate {
                 log::warn!("拒绝冲突的轮次重放");
             }
             return;
@@ -669,6 +767,20 @@ impl AsyncReactLoop {
             }
             Err(Conflict::Plan(reason)) => return self.fail(r, "FAILED", &reason),
         };
+        if let Some(result) = approval {
+            let invalid = match result {
+                Ok(rows) => (!draft.approve(rows)).then_some("INVALID"),
+                Err(reason) => Some(reason),
+            };
+            if let Some(reason) = invalid {
+                self.diagnostics
+                    .record(&mut self.effects, "ARCHIVE_FALLBACK", || {
+                        Trace::round(r, reason)
+                    });
+            }
+        } else if self.context.archive.is_some() {
+            return self.request_archive(r, draft, interrupted, notify_interruption);
+        }
         let revision = draft.write.revision;
         let Some(iterations) = self.state.iterations.checked_add(draft.increment) else {
             return self.fail(r, "FAILED", "iteration overflow");
@@ -682,12 +794,13 @@ impl AsyncReactLoop {
                     r.commit.clone(),
                     p.clone(),
                     &r.catalog,
-                    after(self.now, self.state.config.budget(&p.name)),
+                    after(self.now, r.input.config.budget(&p.name)),
                 )
             })
             .collect();
         let group = ToolGroup {
             id: r.commit.clone(),
+            config: r.input.config.clone(),
             turn: revision,
             source: r.view.source.clone(),
             reply: r.input.reply.clone(),
@@ -696,10 +809,11 @@ impl AsyncReactLoop {
             from_matcher: r.matched,
             in_window: false,
             released: false,
+            restored_deadline: Time::MAX,
             answer_closed: false,
         };
         let mut intents = Vec::new();
-        if interrupted && !(r.phase == Phase::Finalizing && r.interrupted_by == "DENIED") {
+        if notify_interruption {
             let completion = Completion {
                 kind: "INTERRUPTED".into(),
                 prefix: draft.answer.text.clone(),
@@ -725,8 +839,14 @@ impl AsyncReactLoop {
         }
         // 先完成所有可能失败的校验。以下发布区间不挂起，也不调用外部异步端口。
         self.state.snapshot =
-            self.context
-                .add_messages(&self.state.snapshot, &mut draft.write, &r.view);
+            match self
+                .context
+                .add_messages(&self.state.snapshot, &mut draft.write, &r.view)
+            {
+                Ok(snapshot) => snapshot,
+                Err(_) => return self.fail(r, "FAILED", "ARCHIVE_PUBLICATION_FAILED"),
+            };
+        self.state.last_answer_blank = draft.answer.text.trim().is_empty();
         self.state.consumed.extend(draft.consumed);
         self.remove_input(&r.input);
         for d in &r.claimed {
@@ -740,7 +860,11 @@ impl AsyncReactLoop {
                     .set(Kind::Call, &c.plan.call_id, c.deadline);
                 self.state.calls.insert(c.plan.call_id.clone(), c);
             }
-            self.register_window(group);
+            self.register_window(group, r.input.user().map(|u| &u.event));
+        }
+        if r.user() {
+            // 拒识、纯文本和无关计划都不能把重合并资格留给更晚的一轮。
+            self.state.inputs.clear_restored();
         }
         self.state.iterations = iterations;
         let sealed = CancellationToken::new();
@@ -761,7 +885,11 @@ impl AsyncReactLoop {
         );
         self.state.commits.insert(
             r.commit.clone(),
-            (self.state.snapshot.history.len() - 1, draft.answer.silent),
+            CommitReceipt::accepted(
+                self.state.snapshot.history.len() - 1,
+                &draft.answer,
+                self.context.archive.is_some(),
+            ),
         );
         let suffix = &draft.answer.text[r.output.prefix.len()..];
         if !interrupted && !draft.answer.silent && !r.progress_only && !suffix.is_empty() {
@@ -867,7 +995,9 @@ impl AsyncReactLoop {
             self.settle();
             return;
         };
-        if c.phase == CallPhase::Registered && self.state.config.concurrent_policy {
+        let config = &self.state.groups[&c.group].config;
+        if c.phase == CallPhase::Registered && config.concurrent_policy {
+            let b2_ms = config.b2_ms;
             let mut cancel = Vec::new();
             let mut wait = Vec::new();
             for (old_id, old) in &self.state.calls {
@@ -886,8 +1016,14 @@ impl AsyncReactLoop {
             }
             if !cancel.is_empty() {
                 let plan = self.diagnostics.enabled().then(|| c.plan.clone());
+                let mut need_settlement = false;
                 for old in cancel {
                     self.cancel_call(&old, "B1", plan.as_ref().map(|call| (call, &strategy)));
+                    need_settlement |= self.state.calls[&old].terminal();
+                }
+                // 排队调用同步终止后，同组结果可能已齐，不能等下一条回调才放行。
+                if need_settlement {
+                    self.settle();
                 }
             }
             if !wait.is_empty() {
@@ -903,7 +1039,7 @@ impl AsyncReactLoop {
                 });
                 self.state
                     .deadlines
-                    .set(Kind::B2, &id, after(self.now, self.state.config.b2_ms));
+                    .set(Kind::B2, &id, after(self.now, b2_ms));
                 return;
             }
         }
@@ -917,7 +1053,7 @@ impl AsyncReactLoop {
                     "attempt": c.attempt,
                     "catalog": c.catalog,
                     "policy": Trace::policy(&strategy),
-                    "budgetMs": self.state.config.budget(&c.plan.name),
+                    "budgetMs": group.config.budget(&c.plan.name),
                     "deadline": c.deadline
                 }))
             });
@@ -932,6 +1068,7 @@ impl AsyncReactLoop {
                 strategy,
                 from_matcher: group.from_matcher,
                 plan_source: group.source.clone(),
+                attributes: group.input_attributes.clone(),
             });
             let permit = c.permit.unwrap();
             let task = ExecutionTask {
@@ -946,7 +1083,7 @@ impl AsyncReactLoop {
             let permit = self.state.reserve(Resource::Tool);
             let c = &mut self.state.calls[&id];
             if c.phase == CallPhase::Backoff {
-                c.reset_attempt();
+                c.reset_attempt(&mut self.effects);
             }
             self.state.deadlines.remove(Kind::B2, &id);
             c.phase = CallPhase::WaitCapacity;
@@ -1040,7 +1177,11 @@ impl AsyncReactLoop {
                     c.retry_due = true;
                 }
             }
-            Kind::Window => self.window_due(),
+            Kind::Window => {
+                if let Ok(version) = id.parse() {
+                    self.window_due(version);
+                }
+            }
             Kind::Input => self.expire_input(id),
             Kind::Delegation => self.seal(id, "FAILED", "TIMEOUT", "TIMEOUT"),
             Kind::Write => self.write_due(id),
@@ -1057,7 +1198,14 @@ impl AsyncReactLoop {
                     self.close("idle");
                 }
             }
-            Kind::Round => self.with_active(|this, r| this.stage_failure(r, true)),
+            Kind::Round => self.with_active(|this, r| {
+                if let Some(proposal) = &r.proposal {
+                    let key = proposal.key.clone();
+                    this.archived(r, &key, Err("TIMEOUT"));
+                } else {
+                    this.stage_failure(r, true);
+                }
+            }),
             Kind::Protect => self.with_active(|this, r| {
                 if this.state.inputs.has_challenger(&r.input.key) {
                     this.interrupt(r, "PREEMPTED", true);
@@ -1071,14 +1219,17 @@ impl AsyncReactLoop {
         }
     }
 
-    fn window_due(&mut self) {
-        let Some(w) = self.state.window else { return };
+    fn window_due(&mut self, version: u64) {
+        let Some(current) = self.state.windows.get_mut(&version) else {
+            return;
+        };
+        let w = current.timing;
         let mut missing = Vec::new();
         for g in self
             .state
             .groups
             .values()
-            .filter(|g| g.in_window && !g.answer_closed)
+            .filter(|g| g.in_window_for(version) && !g.answer_closed)
         {
             for id in &g.members {
                 let c = &self.state.calls[id];
@@ -1093,12 +1244,14 @@ impl AsyncReactLoop {
         }
         let (extension, placeholders) = w.at_boundary(
             missing,
-            self.state.config.extend_ms,
-            self.state.config.timeout_settle,
+            current.config.extend_ms,
+            current.config.timeout_settle,
         );
         if let Some(next) = extension {
-            self.state.window = Some(next);
-            self.state.deadlines.set(Kind::Window, "window", next.until);
+            current.timing = next;
+            self.state
+                .deadlines
+                .set(Kind::Window, &version.to_string(), next.until);
             self.diagnostics.record(&mut self.effects, "EXTEND", || {
                 Trace::new(Trace::window(next)).facts(json!({"window": next}))
             });
@@ -1117,7 +1270,7 @@ impl AsyncReactLoop {
                 Trace::call(&self.state.calls[&id], Trace::window(w))
             });
         }
-        self.close_window();
+        self.close_window(version);
     }
 
     fn settle(&mut self) {
@@ -1148,10 +1301,10 @@ impl AsyncReactLoop {
             }
             self.remove_input(&batch);
         }
-        let mut wait = self.state.inputs.waiting_user("")
-            || self.state.active.as_ref().is_some_and(RoundState::user);
-        let mut has_member = false;
         let s = &mut self.state;
+        let wait = !s.windows.is_empty()
+            && (s.inputs.waiting_user("") || s.active.as_ref().is_some_and(RoundState::user));
+        let mut held = HashSet::new();
         for group in s.groups.values_mut().filter(|g| !g.answer_closed) {
             let complete =
                 !group.released && group.members.iter().all(|id| s.calls[id].satisfied());
@@ -1164,7 +1317,10 @@ impl AsyncReactLoop {
                 Release::Following => {
                     for id in pending {
                         if !s.inputs.references(&id) {
-                            if let Some(entry) = s.inputs.add_batch(vec![id], group.reply.clone()) {
+                            if let Some(entry) =
+                                s.inputs
+                                    .add_batch(vec![id], group.reply.clone(), &group.config)
+                            {
                                 self.diagnostics
                                     .record(&mut self.effects, "READY", || Trace::ready(entry));
                             }
@@ -1172,23 +1328,32 @@ impl AsyncReactLoop {
                     }
                 }
                 Release::HoldWindow => {
-                    has_member = true;
-                    wait = true;
+                    held.insert(group.config.version);
                 }
-                Release::ReadyWindow => has_member = true,
+                Release::ReadyWindow if wait => {
+                    held.insert(group.config.version);
+                }
                 Release::Group => {
                     group.released = true;
-                    if let Some(entry) = s.inputs.add_batch(pending.collect(), group.reply.clone())
+                    if let Some(entry) =
+                        s.inputs
+                            .add_batch(pending.collect(), group.reply.clone(), &group.config)
                     {
                         self.diagnostics
                             .record(&mut self.effects, "READY", || Trace::ready(entry));
                     }
                 }
-                Release::Wait => {}
+                Release::ReadyWindow | Release::Wait => {}
             }
         }
-        if s.window.is_some() && (!has_member || !wait) {
-            self.close_window();
+        let ready: Vec<_> = s
+            .windows
+            .keys()
+            .copied()
+            .filter(|version| !held.contains(version))
+            .collect();
+        for version in ready {
+            self.close_window(version);
         }
     }
 }

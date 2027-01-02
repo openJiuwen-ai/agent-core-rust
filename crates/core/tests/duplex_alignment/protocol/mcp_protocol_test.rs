@@ -199,3 +199,144 @@ async fn stop_uses_its_own_endpoint_once_and_waits_for_business() {
     assert_eq!(commands[0].headers["Idempotency-Key"], "op-one/stop");
     assert_eq!(commands[0].params["_meta"]["operationKey"], "op-one/stop");
 }
+
+async fn send_auth(
+    wire: &Arc<dyn RpcTransport>,
+    method: &str,
+    key: &str,
+) -> RpcResult<Option<String>> {
+    let headers = Attributes::from([
+        ("Idempotency-Key".into(), key.into()),
+        ("Mcp-Session-Id".into(), "session".into()),
+        ("Authorization".into(), "old".into()),
+    ]);
+    let req = RpcRequest::new(
+        address(),
+        headers,
+        method,
+        json!({}),
+        Duration::from_secs(3),
+    );
+    wire.exchange(req, &mut RpcFrames::new(&mut || {}, &mut |_| Ok(false)))
+        .await
+}
+
+#[tokio::test]
+async fn control_renewal_is_isolated_and_only_the_exact_stop_key_can_retry() {
+    let rejected = || Err(check_status(401).unwrap_err());
+    let wire = Script::new([
+        rejected(),
+        Ok(vec![]),
+        rejected(),
+        rejected(),
+        Ok(vec![]),
+        Ok(vec![]),
+        rejected(),
+    ]);
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let business = McpCallAdapter::authenticated(wire.clone(), address(), move |_| {
+        let id = calls.fetch_add(1, Ordering::SeqCst) + 1;
+        Attributes::from([
+            ("Authorization".into(), format!("new-{id}")),
+            ("Idempotency-Key".into(), "spoof".into()),
+            ("mcp-session-id".into(), "spoof".into()),
+        ])
+    });
+    send_auth(&business, "initialize", "").await.unwrap();
+    let control = business
+        .mcp_control(&address(), Some("bound"), None)
+        .unwrap();
+    assert!(send_auth(&control, "tools/call", "other/stop")
+        .await
+        .is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    send_auth(&control, "tools/call", "bound").await.unwrap();
+    send_auth(&business, "tasks/get", "").await.unwrap();
+    assert!(send_auth(&control, "initialize", "").await.is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    let requests = wire.requests.lock().unwrap();
+    assert_eq!(requests[3].headers["Authorization"], "new-1");
+    assert_eq!(requests[4].headers["Authorization"], "new-2");
+    assert_eq!(requests[4].headers["Idempotency-Key"], "bound");
+    assert_eq!(requests[4].headers["Mcp-Session-Id"], "session");
+    assert_eq!(requests[5].headers["Authorization"], "new-1");
+}
+
+#[tokio::test]
+async fn changing_unrelated_headers_cannot_retry_cancel_or_spend_business_budget() {
+    let rejected = || Err(check_status(401).unwrap_err());
+    let wire = Script::new([rejected(), rejected(), rejected()]);
+    let auth = McpCallAdapter::authenticated(wire.clone(), address(), |_| {
+        Attributes::from([
+            ("authorization".into(), "old".into()),
+            ("trace".into(), "updated".into()),
+        ])
+    });
+    let cancel = auth.mcp_control(&address(), None, None).unwrap();
+    assert!(send_auth(&cancel, "tools/call", "x/stop").await.is_err());
+    assert!(send_auth(&cancel, "tasks/cancel", "").await.is_err());
+    let failure = send_auth(&auth, "tools/call", "business/stop")
+        .await
+        .unwrap_err();
+    assert!(failure.retryable && auth.renewed_rejection());
+    assert_eq!(wire.methods(), ["tools/call", "tasks/cancel", "tools/call"]);
+}
+
+#[tokio::test]
+async fn control_credentials_are_read_on_send_and_refreshed_independently() {
+    let wire = Script::new([Err(check_status(401).unwrap_err()), Ok(vec![]), Ok(vec![])]);
+    let business =
+        McpCallAdapter::authenticated(wire.clone(), address(), |_| panic!("business renewal"));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = reads.clone();
+    let credentials = McpControlAuth::new(
+        move || {
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            Some(Attributes::from([
+                ("Authorization".into(), format!("control-{n}")),
+                ("Idempotency-Key".into(), "other".into()),
+                ("Mcp-Session-Id".into(), "other".into()),
+            ]))
+        },
+        || Some(true),
+    );
+    let cancel = business
+        .mcp_control(&address(), None, Some(&credentials))
+        .unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    send_auth(&cancel, "tasks/cancel", "bound").await.unwrap();
+    send_auth(&business, "tasks/get", "business").await.unwrap();
+    let requests = wire.requests.lock().unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert_eq!(requests[0].headers["Authorization"], "control-0");
+    assert_eq!(requests[1].headers["Authorization"], "control-1");
+    assert_eq!(requests[1].headers["Mcp-Session-Id"], "session");
+    assert_eq!(requests[1].headers["Idempotency-Key"], "bound");
+    assert_eq!(requests[2].headers["Authorization"], "old");
+}
+
+#[tokio::test]
+async fn unavailable_control_host_never_sends_stale_credentials_or_replays_a_rejection() {
+    let wire = Script::new([Err(check_status(401).unwrap_err())]);
+    let business =
+        McpCallAdapter::authenticated(wire.clone(), address(), |_| panic!("business renewal"));
+    let unavailable = McpControlAuth::new(|| None, || panic!("unexpected invalidate"));
+    let cancel = business
+        .mcp_control(&address(), None, Some(&unavailable))
+        .unwrap();
+    assert!(send_auth(&cancel, "tasks/cancel", "").await.is_err());
+    assert!(wire.methods().is_empty());
+    let disconnected = McpControlAuth::new(|| Some(Attributes::new()), || None);
+    let cancel = business
+        .mcp_control(&address(), None, Some(&disconnected))
+        .unwrap();
+    assert_eq!(
+        send_auth(&cancel, "tasks/cancel", "")
+            .await
+            .unwrap_err()
+            .http_status,
+        401
+    );
+    assert_eq!(wire.methods(), ["tasks/cancel"]);
+}

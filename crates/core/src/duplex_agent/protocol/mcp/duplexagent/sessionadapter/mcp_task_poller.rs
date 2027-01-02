@@ -1,13 +1,12 @@
 use super::mcp_task_read::McpTaskRead;
 use super::*;
-use crate::tools::mcp::task::{
-    mcp_task_json_rpc::parse_task_state, McpTaskState, McpTaskStatus, McpTaskStatusMessages,
-};
+use crate::tools::mcp::task::{mcp_task_json_rpc::parse_task_state, McpTaskState, McpTaskStatus};
 
 pub(super) struct McpTaskPoller<'a> {
     pub read: McpTaskRead<'a>,
     pub id: String,
     pub working_text: &'a str,
+    pub status_messages: McpTaskStatusMessagePolicy,
 }
 pub(super) fn unwrap_task(reply: Value) -> Value {
     if let Some(task) = reply.get("task") {
@@ -36,10 +35,10 @@ impl McpTaskPoller<'_> {
                 McpTaskStatus::Working => {}
                 _ => return self.finish(task, state).await,
             }
-            let message = state.status_message.as_deref().unwrap_or_default();
             let active = text(&task, "status").eq_ignore_ascii_case("working")
-                && !message.eq_ignore_ascii_case("QUEUED")
-                && McpTaskStatusMessages::should_publish_working_progress(message);
+                && !self
+                    .status_messages
+                    .is_queued(state.status_message.as_deref());
             let advertised =
                 task.get("pollInterval").is_some() || task.get("pollIntervalMs").is_some();
             if active {

@@ -44,7 +44,7 @@ impl McpTaskState {
 
     /// 将全局排队提示设置为 QUEUED，保留其他进度提示。
     pub fn configure_queued_status_messages() {
-        McpTaskStatusMessages::configure(Some("QUEUED"), None, None);
+        McpTaskStatusMessages::configure(Some(McpTaskStatusMessages::DEFAULT_QUEUED), None, None);
     }
 
     /// 创建任务状态。轮询间隔为 0 时默认使用 1000 毫秒，空的输入请求转换为空对象。

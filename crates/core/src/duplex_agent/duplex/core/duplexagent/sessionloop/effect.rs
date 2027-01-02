@@ -9,6 +9,7 @@ pub(super) struct ExecutionTask {
     pub(super) authority: Arc<Authority>,
 }
 pub(super) struct Projection {
+    pub(super) id: u64,
     pub(super) call: Arc<Invocation>,
     pub(super) fact: Report,
     pub(super) authority: Arc<Authority>,
@@ -49,7 +50,7 @@ pub(super) enum Effect {
     Fence(Permit, Time),
     Cancel(Permit, String),
     Match(Arc<Frozen>, String),
-    Fallback(Arc<Frozen>, String),
+    Fallback(Arc<Frozen>, String, Arc<Authority>),
     Evaluate(
         Arc<Frozen>,
         Permit,
@@ -60,11 +61,14 @@ pub(super) enum Effect {
     Execute(ExecutionTask),
     Project(Arc<Projection>),
     Confirm(Projected),
+    RevokeProjection(Arc<Projection>),
+    ReleaseGroup(String),
     Accepted(Arc<Invocation>, DeliveryKey),
     Reply(ReplyTask),
     Transmit(SendFrame, Time),
     WithdrawOutput(String),
     End(Arc<View>, String),
+    Archive(Box<super::archive_context_engine::ArchiveTask>),
     Persist(Write, tokio_util::sync::CancellationToken),
 }
 

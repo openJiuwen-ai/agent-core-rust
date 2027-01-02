@@ -32,6 +32,8 @@ Call `ReactRuntimeConfig::with_session_checkpoint(true)` to enable local duplex 
 - Recovery includes committed text, voice, interruption markers and matched tool results. Committed rejections include the transcript and `<silent/>`. In-flight inference and tools are never restarted. A corrupt record fails session startup. A missing record starts a fresh conversation.
 - To erase history, check the result of `try_release_session(id).await`. It reports blank IDs, ownership conflicts and deletion failures. The existing `release_session` logs errors. Clear a custom store before stopping the instance bound to it.
 
+A local instance can call `DuplexReActAgent::with_history_store(store, texts)` before opening its first session. Supplying a `SharedCheckpointer` enables recovery for this instance and takes precedence over the default store. The call fails after startup or shutdown and for externally bound session ports. The thread-safe, nonblocking `texts` callback takes a scope and a user message. It can supply a late transcript when the model or matcher reads a window. `Ok(None)` and blank text keep the original. An error fails that window read. The projected text leaves the committed checkpoint unchanged.
+
 ## Calling through BaseAgent, Runner and A2A Server
 
 `DuplexReActAgent` implements [`BaseAgent`](../agents/agent.md). `agent_factory()` returns an `agents::AgentFactory`. Each call to the factory yields a fresh `Box<dyn BaseAgent>` backed by the same `SessionEngine`. You can submit another input before the previous turn ends. The engine applies its existing preemption policy.
@@ -80,6 +82,8 @@ async fn run_once(agent: &DuplexReActAgent) {
 
 Create a long-lived instance with `DuplexReActAgent::for_sessions(definition, bindings)`. Call `refresh_capabilities` and `open_session(scope, context)`, then use `session.submit(input)` for each request. U2 can arrive while a tool from U1 is running. Use `reload_definition` to update the definition for future sessions and `stop_sessions("DRAIN")` to drain work. Controller invocation requires a locally constructed agent.
 
+With `concurrentPolicy` enabled, a new short tool can cancel a queued long tool in another group under the B1 policy. If cancellation takes effect immediately, the engine checks the group's results in the same event. Eligible results enter the queue without waiting for output or persistence acknowledgements from other rounds. Running tools still hold their capacity until they confirm that they have stopped.
+
 Use `SessionOutput::new(lookup)` to resolve an `Arc<Endpoint>` by scope, generation and `view.environment["inputId"]`. In a tool round `origin_id` identifies the batch. `Endpoint::new(observer)` delivers deltas, sealed segments and termination through `SessionObserver::on_segment`, `on_sealed` and `on_end`. Gaps and delivery errors reach `on_failure`. Replayed segments and seals are ignored. Missing endpoints return `CLOSED`.
 
 The default `ReceiptBoundary::Commit` publishes `completed()` when the user round commits. Keep the endpoint for later tool output. `for_sessions_with_options(definition, bindings, ReceiptBoundary::AfterFollowUps, None)` waits for associated tools, output and writes. Local callers use this boundary to release bindings. Cancellation after commit yields `CANCELLED`. Closing while follow-ups are outstanding yields `FAILED`. DA requests use the delegation terminal result. Both boundaries deliver normal replies through `Output`.
@@ -102,6 +106,14 @@ Configure the following options in `Definition.config_json`.
 
 - `historyLoadTimeoutMs` bounds the initial history load for each session generation independently. It accepts positive integers and defaults to 2000 ms, replacing a fixed 30000 ms limit. Increase it explicitly for slow stores. A timeout fails the open operation. The caller can open a new generation.
 - `passOnMatcherTimeout` defaults to an empty array. Each name must be unique, belong to `requiredMatchers` and be absent from `stopOnError`. Only a timeout of a listed matcher counts as a miss while the round still has time left. Explicit denial, callback errors and round expiry still block execution.
+
+### Stage callbacks and archiving
+
+- `Hooks::stage_hooks` and `Tools::stage_tools` can supply `StageHooks` and `StageTools`. The engine resolves each port instance once during assembly. Aliases of the same tool executor share a binding. The existing callbacks remain the default. A stage runs only once when a provider opts in.
+- `HookContext` carries the scope, generation, liveness and stage payload. Metadata includes `rail.request.*` and editable keys explicitly allowed by `Hooks::metadata_keys`. Reserved keys fail assembly. Buffer side effects by projection ID until confirmation. Revocation discards only that projection. `release_group` clears temporary bindings when a tool group retires.
+- `Context::archive_engine` can supply an `ArchiveEngine`. `prepare_archive` asynchronously processes an entire user or tool input and its answer outside the mailbox. Preserve the archive key, message order, identities and reserved metadata. Timeout, failure or invalid edits fall back to the entire original draft. Late results from expired rounds are discarded. A custom `publish_prepared` must synchronously preserve the history prefix and append the entire approved segment. Publication failure prevents dispatch of new tools.
+- `Snapshot::with_segment` derives a new snapshot without publishing it. `Snapshot.history` and `View.history` now use `session::SnapshotRows` in place of `Arc<[Message]>`. Use `.into()` when constructing them. Cloning and appending share immutable history. Iteration and serialization avoid flattening it. The JSON representation remains an array.
+- `Agent::reload_definition` rejects changes to the agent ID or switches between SA and DA. Duplicate input IDs within a generation reuse the original receipt. After completion the engine retains only the receipt until release. Positive input budgets round down to whole milliseconds with a minimum of 1 ms.
 
 ## Local example
 
@@ -199,13 +211,23 @@ Register `McpCallAdapter` or `A2aCallAdapter` as a `Tools` implementation in `Bi
 
 Both call adapters offer `with_rpc_observer` for request, send and receive events. These callbacks receive correlation fields and should return promptly. MCP task states `pending`, `queued`, `processing` and `submitted` are nonterminal. They do not produce spoken working progress on their own.
 
+### Protocol compatibility
+
+- `McpPayload::request_schema` selects a nonempty object under `_input_schema` for the current tool only. `prepare_for_tool` uses that schema for defaults and validation, falling back to the registered schema only when no override is present. A failed override validation is final.
+- `McpCallAdapter::with_status_messages` binds one `McpTaskStatusMessagePolicy` per client. `with_token_extractor` can extract queued, running and resumed tokens while preserving the original status message. `with_control_auth` binds separate `McpControlAuth` credentials for cancellation or stop. Credentials are fetched on send. `None` indicates an unavailable host. An eligible control request can retry once on an explicit HTTP 401 with no received result frames and refreshed credentials. Business calls are never replayed by this mechanism.
+- `RpcFailure` adds `kind: RpcFailureKind`. Update struct literals accordingly. `RpcFailure::new` defaults to `Unknown`. Use `RpcFailure::classified` for known local failures. A bound A2A task allows one lookup at the original endpoint after early normal EOF or a typed `TransportIo` interruption. Timeouts, cancellation, protocol errors, delivery failures and peer rejections do not trigger lookup.
+
 ## Audio input
 
 Store PCM16 in an `AudioSegmentStore` and associate a unique `utterance_id` with its `transcript`. Use `VoiceAgentTurnExecutor::new(agent, fc, segments, max_tool_rounds)` and `DuplexTurnExecutor::run_turn` to submit and await the formal round.
 
 For explicit control, open a local session and call `SingleAgentTurnExecutor::bind` or `VoiceAgentTurnExecutor::bind` to get a `turns::LocalInvocation`. The binding belongs to that agent, scope and generation. For both text and speech call `Arc::new(binding).submit()` directly in a Tokio runtime to obtain a `RequestReceipt`. Keep the endpoint until completion. Cancel by input ID through the original session.
 
-Local voice bindings set `duplex.preemptActiveRound=false` in `Input.attributes`. The input queues immediately with its own deadline and merge ordering. It cannot preempt active inference or cancel a pending retry. A previous turn waiting only on tools does not block the next user round. Text and inputs without this attribute keep the default preemption policy.
+Local voice bindings default to `duplex.preemptActiveRound=false` in `Input.attributes`. The input queues immediately with its own deadline and merge ordering. It cannot preempt active inference or cancel a pending retry. A previous turn waiting only on tools does not block the next user round. Text and inputs without this attribute keep the default preemption policy.
+
+For continuous speech, use `HttpAudioFcClient::with_interruptible_tool(name)` or implement `AudioFcPort::interruptible_tool`. A nonblank name enables preemption for this input and sets `duplex.rejoinTool`. Blank names keep the default queueing policy.
+
+When a user interrupts an unspoken tool answer, the next plan for the same tool can merge the entire previous batch into its window. Every group must share the new plan's configuration version, and the original deadline must fall strictly after the end of the extended window. The wait and extension durations come from the configuration in effect when the new input entered the queue. Only complete groups of terminal results qualify. Progress, retries and delegations are excluded. Merging preserves the original deadline and never runs tools again.
 
 The host can supply an optional voice rejector through `turns::InputObserver::rejection_matcher()` (default `None`). The formal user round schedules `rejector_llm` and audio FC concurrently with the same round context. The input budget and `matcherMs` limit the wait, with at most `raceMs` after model completion. Only a timely silent `Match::Hit` without tools can reject. A miss, failure, timeout or invalid candidate leaves the model result in effect. Rejection commits the user input followed by `<silent/>` without executing the losing plan or speaking the marker.
 

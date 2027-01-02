@@ -160,6 +160,7 @@ pub struct HttpAudioFcClient {
     client: reqwest::Client,
     config: HttpAudioFcConfig,
     parser: CompactToolCallParser,
+    interruptible_tool: Option<String>,
 }
 
 impl HttpAudioFcClient {
@@ -196,7 +197,15 @@ impl HttpAudioFcClient {
             client,
             config,
             parser,
+            interruptible_tool: None,
         })
+    }
+
+    /// 为连续语音模型指定可抢占并重合并的工具。空白名称保留普通语音的排队策略。
+    pub fn with_interruptible_tool(mut self, tool: impl Into<String>) -> Self {
+        let name = tool.into();
+        self.interruptible_tool = (!name.trim().is_empty()).then_some(name);
+        self
     }
 
     fn system_prompt(&self) -> &str {
@@ -506,6 +515,10 @@ fn outcome_from_content(parser: &CompactToolCallParser, content: &str) -> VoiceR
 
 #[async_trait]
 impl AudioFcPort for HttpAudioFcClient {
+    fn interruptible_tool(&self) -> Option<&str> {
+        self.interruptible_tool.as_deref()
+    }
+
     fn answer_after_tools(&self) -> bool {
         self.config.answer_after_tools
     }

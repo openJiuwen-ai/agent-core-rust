@@ -253,6 +253,11 @@ public final class JniSession {
     private static native long allocate(String kind, Port port, String data);
     // ANDROID_PROFILE_END
     public static void discard(long id) { dispose(id); }
+    /** 绑定本地实例的历史存储和只读转写解析器，必须在首个会话打开前调用。 */
+    public static native void historyStore(String handle,
+            com.openjiuwen.core.session.checkpointer.Checkpointer store,
+            java.util.function.BiFunction<String,String,String> texts);
+
     private static native String bindNative(long session, String turn, String message, byte[] pcm,
                                             String config, Function<String,String> observer, Port matcher);
     private static native long evaluateNative(long session, String input, CompletableFuture<String> result);
