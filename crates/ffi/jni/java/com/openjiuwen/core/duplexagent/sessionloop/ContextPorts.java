@@ -122,14 +122,21 @@ class ContextPorts implements Session.AsyncContextEngine {
         }
 
         CompletionStage<?> call(String op, JsonObject data, BooleanSupplier live) {
-            if ("archive".equals(op)) {
-                var request = new ArchiveRequest(read(data, "key", ArchiveKey.class), read(data, "draft", Write.class),
-                        read(data, "origin", View.class), read(data, "remaining", java.time.Duration.class), live);
-                return ((ArchiveEngine) context).prepareArchive(request);
-            }
-            if ("publish".equals(op)) return processWrite(data, true);
-            if ("window".equals(op))
-                return context.getContextWindow(read(data, "round", RoundInput.class), data.get("use").getAsString());
+            return switch (op) {
+                case "archive" -> {
+                    var request = new ArchiveRequest(read(data, "key", ArchiveKey.class),
+                            read(data, "draft", Write.class), read(data, "origin", View.class),
+                            read(data, "remaining", java.time.Duration.class), live);
+                    yield ((ArchiveEngine) context).prepareArchive(request);
+                }
+                case "publish" -> processWrite(data, true);
+                case "window" -> context.getContextWindow(read(data, "round", RoundInput.class),
+                        data.get("use").getAsString());
+                default -> callStorage(op, data);
+            };
+        }
+
+        private CompletionStage<?> callStorage(String op, JsonObject data) {
             if (context instanceof ContextPorts ports) {
                 return switch (op) {
                     case "process" -> completedStage(ports.process.apply(read(data, "write", Write.class),
